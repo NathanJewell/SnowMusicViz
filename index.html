@@ -85,13 +85,16 @@
   .sceneBtns button.on[data-scene=rain] { background:#1c3450; border-color:#7fb2ff; }
   .sceneBtns button.on[data-scene=tree] { background:#3a2c4a; border-color:#d6b0ff; }
   .sceneBtns button.on[data-scene=leds] { background:#123a3a; border-color:#5ff0d8; }
+  .sceneBtns button.on[data-scene=ceiling] { background:#1e3a3e; border-color:#9fe6ff; }
   .sceneBtns .cnt { display:inline-block; min-width:15px; margin-left:4px; padding:0 4px; border-radius:8px; background:#2f8f5a; color:#fff; font-size:10px; line-height:15px; }
   .sceneBtns .cnt:empty { display:none; }
   body:not([data-scene=snow]) .only-snow, body:not([data-scene=fire]) .only-fire, body:not([data-scene=leaves]) .only-leaves,
   body:not([data-scene=rain]) .only-rain, body:not([data-scene=tree]) .only-tree, body:not([data-scene=leds]) .only-leds,
+  body:not([data-scene=ceiling]) .only-ceiling, body:not([data-scene=tree]):not([data-scene=ceiling]) .only-seasons,
   body[data-scene=snow] [data-scenes]:not([data-scenes~=snow]), body[data-scene=fire] [data-scenes]:not([data-scenes~=fire]),
   body[data-scene=leaves] [data-scenes]:not([data-scenes~=leaves]), body[data-scene=rain] [data-scenes]:not([data-scenes~=rain]),
   body[data-scene=tree] [data-scenes]:not([data-scenes~=tree]), body[data-scene=leds] [data-scenes]:not([data-scenes~=leds]),
+  body[data-scene=ceiling] [data-scenes]:not([data-scenes~=ceiling]), body[data-scene=ceiling] .led-self,
   body[data-scene=leds].led-paired .led-self, body:not(.led-paired) .only-paired, body:not([data-scene=leds]) .only-paired { display:none !important; }
   /* control panel: the displays on the network, and which scene configs an edit goes to */
   #dispList { display:flex; flex-direction:column; gap:6px; margin:4px 0 2px; }
@@ -171,10 +174,10 @@
   </details>
   <div class="sub only-remote" style="margin-top:6px">Scene settings — pick the scene to edit (green = displays showing it)</div>
   <div class="btns sceneBtns" id="sceneBtns">
-    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="leds">💡 LED strip</button>
+    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="ceiling">🌤 Seasons ceiling</button><button data-scene="leds">💡 LED strip</button>
   </div>
   <div id="linkBar" class="only-remote" title="Changes you make on this tab are copied to the scenes switched on here"></div>
-  <div id="treeTL" class="only-tree">
+  <div id="treeTL" class="only-seasons">
     <div class="tlrow"><button id="tlPlay" title="Play / pause the season timeline">⏸</button><button id="tlRestart" title="Back to the start (sun)">⏮</button><span id="tlSeason">☀ Golden autumn sun</span></div>
     <input type="range" id="tlPos" min="0" max="1000" step="1" value="0" title="Transition: drag to move through the seasons">
     <div class="tlmarks"><span style="left:0%">☀</span><span style="left:12%">🍂</span><span style="left:24%">🌧</span><span style="left:34%">❄ first snow</span><span style="left:63%">heavier…</span><span style="left:96%">✨</span></div>
@@ -223,6 +226,7 @@
     <div class="btns only-rain" id="rainPresetBtns"></div>
     <div class="btns only-tree" id="treePresetBtns"></div>
     <div class="btns only-leds" id="ledPresetBtns"></div>
+    <div class="btns only-ceiling" id="ceilPresetBtns"></div>
     <div class="btns">
       <button id="btnRandom">🎲 Randomize</button>
       <button id="btnReset" title="Reset this scene's settings (audio analysis and projector settings are kept)">↺ Reset</button>
@@ -350,6 +354,13 @@ const SCHEMA = [
     { k:"treeLeaves", label:"Canopy fullness", type:"range", min:0.2, max:1.6, step:0.01, def:1.0 },
     { k:"weatherAmt", label:"Weather amount", type:"range", min:0,  max:2,   step:0.01, def:1.0 },
     { k:"treeDream",  label:"Dreaminess (haze & glow)", type:"range", min:0, max:1, step:0.01, def:0.6 },
+  ]},
+  { group:"Seasons ceiling", open:true, scene:"ceiling", note:"Paired with 🌳 Seasons tree: the same moment of the same season (one shared clock), its weather, light, colours, motion, audio routing and trippy end — seen lying on your back, everything falling toward you. Edit those on the 🌳 tab; these few are the ceiling's own.", items:[
+    { k:"ceilSky",    label:"Sky overhead",   type:"range", min:0,   max:1.5, step:0.01, def:1.0, fmt:v=>v<=0?"off (particles only)":Math.round(v*100)+"%" },
+    { k:"ceilTrees",  label:"Treetops", type:"range", min:0, max:1, step:0.01, def:0.7, fmt:v=>v<=0?"off":Math.round(v*100)+"%" },
+    { k:"ceilAmt",    label:"Particle amount", type:"range", min:0,  max:2.5, step:0.01, def:1.0 },
+    { k:"ceilSize",   label:"Particle size",  type:"range", min:0.4, max:2,   step:0.01, def:1.0 },
+    { k:"ceilDepth",  label:"Depth blur",     type:"range", min:0,   max:1,   step:0.01, def:0.45 },
   ]},
   { group:"Rain", open:true, scene:"rain", items:[
     { k:"rainCount",  label:"Rain density",  type:"range", min:200, max:30000, step:100, def:6000, fmt:v=>v>=1000?(v/1000).toFixed(1)+"k":v },
@@ -550,7 +561,7 @@ const GENRES = {
    S is the working view the renderer and the panel read: defaults + source + the current scene + this display.
    ============================================================ */
 const STORE = "ceilingSnow.v4", STORE_V3 = "ceilingSnow.v3", STORE_DISP = "ceilingSnow.display", STORE_CTRL = "ceilingSnow.control";
-const SCENES = ["snow", "fire", "leaves", "rain", "tree", "leds"];
+const SCENES = ["snow", "fire", "leaves", "rain", "tree", "ceiling", "leds"];
 const SRC_KEYS = new Set(), DISP_KEYS = new Set(["edgeV"]);
 SCHEMA.forEach(g => (g.items || []).forEach(it => { if (g.bucket === "src") SRC_KEYS.add(it.k); else if (g.bucket === "disp") DISP_KEYS.add(it.k); }));
 const bucketOf = k => k === "scene" ? null : SRC_KEYS.has(k) ? "src" : DISP_KEYS.has(k) ? "disp" : "scene";
@@ -1114,7 +1125,7 @@ function buildUI() {
   });
   if (REMOTE) buildLinkBar();
   // every scene's looks: keys 1–9 pick from the looks of the scene on show
-  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", leds:"ledPresetBtns" };
+  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", ceiling:"ceilPresetBtns", leds:"ledPresetBtns" };
   for (const sc in LOOK_BOX) Object.keys(SCENE_LOOKS[sc]).forEach((name, i) => {
     const b = document.createElement("button"); b.textContent = name; if (i < 9) b.title = "Key " + (i + 1);
     b.onclick = () => applyLook(name); $(LOOK_BOX[sc]).appendChild(b);
@@ -1226,7 +1237,16 @@ const LED_LOOKS = {
   "Soft wash":       { ledPattern:"glow",    ledBright:0.6, ledGlow:1.6, ledSize:1.2, ledBody:false, mode:"fall",    speed:0.6, colA:"#ffcf8a", colB:"#8ab8ff", hueSpread:0.25, trails:0.5 },
   "Rainbow chase":   { ledPattern:"drift",   ledBright:0.9, ledGlow:1.0, ledSize:1.0, ledBody:false, mode:"vortex",  speed:1.4, colA:"#ff3df2", colB:"#2de2ff", hueCycle:0.35, hueSpread:0.8, sat:1.3 },
 };
-const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, leds: LED_LOOKS };
+// the seasons ceiling borrows everything else from the tree, so its looks only frame the view
+const CEIL_LOOKS = {
+  "Lying in the clearing": { ceilSky:1.0, ceilTrees:0.7, ceilAmt:1.0, ceilSize:1.0, ceilDepth:0.45 },
+  "Open sky":              { ceilSky:1.1, ceilTrees:0,   ceilAmt:0.9, ceilSize:1.0, ceilDepth:0.35 },
+  "Deep in the forest":    { ceilSky:0.8, ceilTrees:1.0, ceilAmt:1.2, ceilSize:1.1, ceilDepth:0.55 },
+  "Storm overhead":        { ceilSky:0.85, ceilTrees:0.5, ceilAmt:1.9, ceilSize:1.15, ceilDepth:0.3 },
+  "Sparse & dreamy":       { ceilSky:1.25, ceilTrees:0.35, ceilAmt:0.5, ceilSize:1.35, ceilDepth:0.85 },
+  "Particles only":        { ceilSky:0,   ceilTrees:0,   ceilAmt:1.2, ceilSize:1.0, ceilDepth:0.4 },
+};
+const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, ceiling: CEIL_LOOKS, leds: LED_LOOKS };
 const LOOK_GROUPS = ["Motion", "Look", "Color"];
 const LOOK_SKIP = new Set(["treePeriod", "treeLoop", "ledPair", "ledCount", "ledLayout", "ledCols", "ledSpan"]);
 function lookKeys(sc) {     // what a look owns in this scene: its own group + motion, look and colour
@@ -1247,6 +1267,7 @@ const SCENE_INFO = {
   leaves: { title:"🍁 Fall Leaves",     doc:"Fall Leaves — Audio-Reactive WebGL Autumn",          toast:"🍁 Fall leaves" },
   rain:   { title:"🌧 Rain",            doc:"Rain — Audio-Reactive WebGL Rain",                    toast:"🌧 Rain" },
   tree:   { title:"🌳 Seasons Tree",    doc:"Seasons Tree — Audio-Reactive WebGL Autumn to Winter", toast:"🌳 Seasons tree" },
+  ceiling:{ title:"🌤 Seasons Ceiling", doc:"Seasons Ceiling — the Seasons Tree's weather, falling toward you", toast:"🌤 Seasons ceiling" },
   leds:   { title:"💡 LED Strip",       doc:"LED Strip — Audio-Reactive WS2812B Pixels",           toast:"💡 LED strip" },
 };
 function tlFmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s2 = String(sec % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${s2}` : `${m}:${s2}`; }
@@ -1282,7 +1303,7 @@ function syncScene() {
     r.lab.textContent = fire ? FIRE_LABELS[t] : (SCENE_LABELS[sc] && SCENE_LABELS[sc][t]) || r.lab.dataset.snow;
     r.row.style.display = (SCENE_HIDE_ROUTES[sc] || []).includes(t) ? "none" : "";
   });
-  if (sc === "tree") try { tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing }); } catch (e) {}
+  if (sc === "tree" || sc === "ceiling") try { tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing }); } catch (e) {}
 }
 const EDGE_KEYS = ["edgeFade","edgeHard","edgeRound","edgeShape","edgeInset"];
 const TREE_KEYS = ["treePeriod","treeLoop","treeSize","treeSeed","treeOrbit","treeLeaves","weatherAmt","treeDream","rainCount","rainLen","rainCol","rainMode"];
@@ -1391,6 +1412,10 @@ function randomize() {
     if (S.ledPair !== "self") { syncUI(); save(); toast("Randomized the LED pattern (colours & routing follow ❄ Snowfall)"); return; }
     Object.assign(S, { mode: pick(["ceiling", "fall", "vortex"]), speed: r(0.5, 1.8), wind: r(-0.6, 0.6), turb: r(0.2, 1.2), glow: r(0.5, 1.3), trails: r(0, 0.6), hueSpread: r(0, 0.5) });
     shuffleRoutes(false); resetHue(); syncUI(); save(); toast("Randomized"); return;
+  }
+  if (S.scene === "ceiling") {
+    Object.assign(S, { ceilSky: Math.random() < 0.15 ? 0 : r(0.7, 1.3), ceilTrees: Math.random() < 0.25 ? 0 : r(0.3, 1), ceilAmt: r(0.5, 1.8), ceilSize: r(0.7, 1.4), ceilDepth: r(0.2, 0.8) });
+    syncUI(); save(); toast("Randomized the ceiling's view (the season & routing follow 🌳 Seasons tree)"); return;
   }
   if (S.scene === "tree") {
     Object.assign(S, { treeSeed: 1 + Math.floor(Math.random() * 99), treeSize: r(0.8, 1.25), treeOrbit: r(0.05, 0.5), treeLeaves: r(0.7, 1.4), weatherAmt: r(0.6, 1.4), treeDream: r(0.3, 0.9) });
@@ -2097,6 +2122,98 @@ void main() {
   o = vec4(col * a, a);
 }`;
 // sky, sun & god rays, clouds, fog, hills and ground — everything behind the tree
+// 🌤 Seasons ceiling: the sky straight overhead, lit and coloured by the tree's season. Zenith in the middle, the
+// horizon glow creeping in at the edges, a drifting cloud deck, the low sun off to one side, stars and aurora in the
+// dreamlike end, and (optionally) a ring of pine crowns seen from below, as if lying in a forest clearing.
+const FS_CEIL_SKY = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uTime, uAspect, uSun, uCloud, uFog, uRain, uCover, uFoliage, uDream, uTrip, uWeird, uSky, uTrees, uWind, uGlowPulse, uSeed, uPx;
+uniform vec2 uDrift, uSunPos;
+uniform vec3 uTop, uHor, uFogCol, uSunCol, uLight;
+out vec4 o;
+float h11(float x) { return fract(sin(x * 127.1 + 311.7) * 43758.5453); }
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
+// Crowns seen from below, lying in a clearing: each one's tip points at the zenith and it widens toward the edge of
+// view. Pines in whorls of drooping branches, a few rounder broadleaf crowns that go golden and then bare.
+// Returns x: coverage, y: snow on the branches, z: broadleaf share, w: rim (just inside the edge).
+vec4 crowns(vec2 e) {
+  const float N = 26.0;
+  float a = atan(e.y, e.x) / 6.2831853 + 0.5, rr = length(e);
+  float cell = floor(a * N);
+  vec4 r = vec4(0.0);
+  for (int k = -2; k <= 2; k++) {
+    float c = cell + float(k), id = mod(c, N) + uSeed * 7.0;
+    float along = rr - mix(1.45, mix(0.7, 1.0, h11(id + 1.0)), uTrees);       // distance from the tip outward
+    if (along <= 0.0) continue;
+    float ca = (c + 0.2 + 0.6 * h11(id)) / N + 0.003 * uWind * sin(uTime * (0.5 + 0.4 * h11(id + 3.0)) + id);
+    float da = a - ca; da -= floor(da + 0.5);
+    float across = abs(da) * 6.2831853 * rr;                                   // screen distance from the crown's axis
+    float broad = step(h11(id + 6.0), 0.28);
+    float P = 0.045 + 0.03 * h11(id + 2.0), fr = fract(along / P + h11(id + 4.0));
+    float w = broad > 0.5
+      ? sqrt(along) * 0.19 * (0.6 + 0.45 * vn(vec2(along * 22.0, id * 3.1 + across * 14.0)) + 0.35 * vn(vec2(along * 61.0, across * 47.0 + id))) * mix(0.5, 1.0, uFoliage)
+      : along * (0.5 + 0.25 * h11(id + 5.0)) * (0.48 + 0.64 * pow(1.0 - fr, 1.7));
+    w += 0.007 * (vn(vec2(along * 150.0, across * 150.0 + id)) - 0.5) * (0.6 + 3.0 * along);   // needles and leaves
+    float cov = 1.0 - smoothstep(w - uPx, w + uPx, across);
+    if (broad > 0.5) cov *= mix(0.55, 1.0, uFoliage);                         // bare twigs let the sky through
+    if (cov > r.x) {
+      float edge = across / max(w, 1e-4);
+      r = vec4(cov, uCover * smoothstep(0.5, 0.95, edge) * (0.55 + 0.45 * fr) * (1.0 - 0.6 * broad), broad, smoothstep(0.7, 1.0, edge));
+    }
+  }
+  return r;
+}
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0 * vec2(uAspect, 1.0);
+  vec2 e = p / vec2(max(uAspect, 1.0), max(1.0 / uAspect, 1.0));    // 1 at the middle of the long edges
+  float rr = length(e);
+  vec3 col = mix(uTop, uHor, smoothstep(0.1, 1.4, rr) * 0.8);
+  // the low sun just off to one side
+  float sd = length(p - uSunPos);
+  float sunG = uSun * (0.55 * exp(-sd * 2.2) + 0.25 * exp(-sd * 0.6));
+  // a flat cloud deck overhead: perspective stretches it toward the edges, the wind carries it across
+  vec2 q = p / (1.0 + 0.25 * rr * rr) * 1.3 + uDrift;
+  float n = fbm(q * 1.2 + vec2(uTime * 0.004, 0.0)) * 0.7 + fbm(q * 3.1 - uDrift * 0.5 + 4.0) * 0.3;
+  float cov = clamp(uCloud, 0.0, 1.0);
+  float cl = smoothstep(0.66 - 0.42 * cov, 0.8 - 0.3 * cov, n) * (0.35 + 0.65 * cov);
+  float under = fbm(q * 2.0 + 9.0);
+  vec3 cloudCol = uLight * mix(0.95, 0.42, clamp(uRain * 1.3, 0.0, 1.0)) * (0.75 + 0.4 * under);
+  cloudCol += uSunCol * uSun * 0.35 * exp(-sd * 0.8) * (1.0 - clamp(uRain, 0.0, 1.0));   // silver linings toward the sun
+  float clear = 1.0 - cl;
+  // the dreamlike end: stars and aurora curtains through the gaps
+  float night = clamp(uTrip * 1.1 - uSun * 0.5, 0.0, 1.0);
+  vec2 sg = p * 70.0, id = floor(sg);
+  float sh = h21(id), sr = length(fract(sg) - 0.5 - (vec2(h21(id + 1.3), h21(id + 7.1)) - 0.5) * 0.6);
+  float star = step(0.982, sh) * (1.0 - smoothstep(0.0, 0.18, sr)) * (0.55 + 0.45 * sin(uTime * (1.5 + 4.0 * sh) + sh * 50.0));
+  col += vec3(0.85, 0.92, 1.0) * star * night * clear * 1.4;
+  float ay = p.y * 0.9 + 0.3 * sin(p.x * 1.1 + uTime * 0.05) + 0.35 * (fbm(vec2(p.x * 0.7, uTime * 0.02)) - 0.5);
+  float au = exp(-ay * ay * 7.0) * (0.35 + 0.65 * fbm(vec2(p.x * 5.0 + uTime * 0.05, uTime * 0.15)));
+  vec3 auCol = mix(vec3(0.1, 1.0, 0.55), vec3(0.75, 0.25, 1.0), smoothstep(-0.25, 0.35, ay));
+  col += auCol * au * (0.12 * uDream + 0.6 * uTrip) * clear * uGlowPulse;
+  col += uSunCol * sunG * (1.0 - 0.8 * cl) * uGlowPulse;
+  col = mix(col, cloudCol, cl);
+  if (uWeird > 0.001) {          // the trippy end's plasma skies
+    vec3 pl = 0.5 + 0.5 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + fbm(p * 1.4 + uTime * 0.05) * 1.6 + uTime * 0.03));
+    col = mix(col, pl * 0.55, uWeird * 0.4);
+  }
+  col = mix(col, uFogCol, clamp(uFog * 0.5 + uRain * 0.15, 0.0, 0.75));   // fog and falling weather veil it
+  col *= uSky;
+  if (uTrees > 0.001) {
+    vec4 t = crowns(e);
+    vec3 leafy = mix(vec3(0.08, 0.06, 0.035), vec3(0.62, 0.38, 0.07), uFoliage);           // golden in autumn, then bare
+    vec3 tc = mix(vec3(0.02, 0.036, 0.028), leafy, t.z) * (0.35 + 0.9 * uLight) + uHor * 0.06;
+    tc = mix(tc, uLight * 0.9, clamp(t.y, 0.0, 1.0) * 0.8);                                  // snow on the branches
+    tc = mix(tc, uFogCol * max(uSky, 0.3), clamp(uFog * 0.3, 0.0, 0.45));                   // fog greys them out
+    tc += (0.5 + 0.5 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + uTime * 0.05 + e.x))) * t.w * uTrip * 0.6;   // neon rims, trippy end
+    col = mix(col, tc, t.x);
+  }
+  o = vec4(col, 1.0);
+}`;
+
 const FS_SKY = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -2527,6 +2644,7 @@ out vec2 vUv;
 void main(){ vec2 p = P[gl_VertexID]; vUv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`, FS_FIRE);
 const progF = program(VS_QUAD, FS_FADE);
 const progSky = program(VS_QUAD, FS_SKY);
+const progCeilSky = program(VS_QUAD, FS_CEIL_SKY);
 const progBr = program(VS_BRANCH, FS_BRANCH);
 const progCan = program(VS_CANOPY, FS_CANOPY);
 const progWin = program(VS_QUAD, FS_WINDOW);
@@ -2842,6 +2960,7 @@ function treeBounds(sc, lift, yaw, pitch, dist, focal, camY, leafPx, leafFol) {
 
 /* ---------- season timeline: sun → wind & leaves → rain → snow → deep winter ---------- */
 const TL = { t: 0, playing: true, dir: 1 };
+const SEASON_SCENES = ["tree", "ceiling"];          // scenes that follow the season clock (the ceiling mirrors the tree)
 try { const x = JSON.parse(localStorage.getItem("ceilingSnow.tl") || "null"); if (x) Object.assign(TL, x); } catch (e) {}
 // the clock is shared: the source tab runs it while any display shows the tree and the displays follow;
 // without a source each display runs its own
@@ -2854,7 +2973,7 @@ function tlSave() { try { localStorage.setItem("ceilingSnow.tl", JSON.stringify(
 function tlTemp() { try { return withView("tree", () => climateAt(tlProgress()).temp); } catch (e) { return null; } }
 function tlAdvance(dt) {
   if (REMOTE && !SOURCE) return;
-  if (SOURCE ? !Object.keys(DISPS).some(id => DISPS[id].scene === "tree" && dispOnline(id)) : curScene() !== "tree") return;
+  if (SOURCE ? !Object.keys(DISPS).some(id => SEASON_SCENES.includes(DISPS[id].scene) && dispOnline(id)) : !SEASON_SCENES.includes(curScene())) return;
   const P = tlPeriod();
   if (TL.t > P) TL.t = P;
   if (TL.playing) {
@@ -2879,7 +2998,7 @@ function applyTl(m) {            // follow the source's clock
   if (!m || typeof m.tt !== "number") return;
   if (Math.abs(TL.t - m.tt) > 0.4 || TL.playing !== !!m.playing) TL.t = m.tt;
   TL.playing = !!m.playing; TL.dir = m.dir < 0 ? -1 : 1;
-  if (REMOTE && curScene() === "tree") tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: tlTemp() });
+  if (REMOTE && SEASON_SCENES.includes(curScene())) tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: tlTemp() });
 }
 const SEASONS = [
   { at: 0.00, precip: 0.00, name: "☀ Golden autumn sun",   sun: 1.00, wind: 0.15, leafFall: 0.10, foliage: 1.00, brown: 0.00, rain: 0.00, snow: 0.00, cover: 0.00, cloud: 0.12, fog: 0.18,
@@ -3143,7 +3262,7 @@ function spawnSurge(n) {
   n = Math.min(Math.round(n), 3000);
   if (n < 1) return 0;
   const sc = S.scene, fire = sc === "fire", asp = canvas.width / canvas.height;
-  const fall = (sc === "tree" ? "fall" : sc === "leaves" ? S.leafMode : sc === "rain" ? S.rainMode : S.mode) === "fall";
+  const fall = (sc === "tree" ? "fall" : sc === "ceiling" ? "ceiling" : sc === "leaves" ? S.leafMode : sc === "rain" ? S.rainMode : S.mode) === "fall";
   const k = Math.min(2.2, Math.max(0.5, Math.sqrt(n / 400)));
   const s = {
     cx: fire ? (Math.random() * 2 - 1) * S.fireWidth * 0.6 : fall ? (Math.random() * 1.4 - 0.7) * asp : (Math.random() - 0.5) * 0.5,
@@ -4578,17 +4697,128 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform3fv(u.uRoom, [1.0, 0.72, 0.42]); gl.uniform3fv(u.uOut, L);
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
+// The seasons ceiling renders with the tree's settings (season, weather, routing, motion, colour) plus its own
+// few framing keys and this display's projector settings, so for the whole frame S is that paired view.
+const CEIL_KEYS = ["ceilSky", "ceilTrees", "ceilAmt", "ceilSize", "ceilDepth"];
+function ceilView(own) {
+  const v = viewFor("tree");
+  CEIL_KEYS.forEach(k => v[k] = own[k] ?? DEFAULTS[k]);
+  v.scene = "ceiling";
+  return v;
+}
+/* ---------- 🌤 Seasons ceiling: the tree's season, seen lying on your back ----------
+   The same clock, climate, weather mix, light and trippy end as the Seasons tree (seasonStep / weirdStep /
+   weirdSeason, all driven by the tree's settings), but drawn with the Snowfall engine's ceiling mode: falling
+   leaves, rain and snow come at you out of the sky overhead instead of crossing a window. */
+const CEIL = { drift: [0, 0] };
+function drawCeilScene(now, dt, vis) {
+  const sea0 = seasonStep(dt), asp = fboW / fboH, prog = tlProgress();
+  const W = weirdStep(dt, prog, vis), sea = weirdSeason(sea0, W);
+  const trip = sstep(0.55, 1.0, prog); SEA.trip = trip;
+  const react = 0.35 + 0.65 * trip;                                   // music reactivity is restrained early on, like the tree
+  const dream = Math.min(1, S.treeDream * (0.3 + 0.7 * trip) + 0.25 * trip);
+  const pulse = 1 + (vis.pulse - 1) * react, bright = 1 + (vis.brightMul - 1) * react;
+  const windEff = sea.wind * (0.7 + 0.5 * react * Math.min(2, rv("swirl"))) + react * (0.35 * vis.push + 0.12 * Math.min(4, Math.abs(vis.windRate))) + 0.5 * vis.gust;
+  const wdir = vis.gust > 0.3 ? vis.gustDir : (vis.windRate || S.wind) < 0 ? -1 : 1;
+  const dens = Math.min(1.3, 1 - react * (1 - Math.min(1.3, 0.3 + 0.7 * vis.density / 0.85)));
+  SEA.drift += dt * (0.01 + 0.05 * windEff) * wdir;
+  CEIL.drift[0] += dt * (0.004 + 0.03 * windEff) * wdir; CEIL.drift[1] += dt * 0.003;
+  const wAmt = (+S.weatherAmt) * (+S.ceilAmt), cs = +S.ceilSize || 1, heavy = sstep(0.34, 1.0, prog);
+  const mix3 = (a, b, f) => a.map((v, i) => v + (b[i] - v) * f);
+  const L = sea.light.map(v => v * (0.92 + 0.12 * bright));
+
+  // 1. the sky overhead (blended over the last frame when trails are on, like the tree's sky)
+  const fadeK = vis.trails <= 0 ? 1 : 1 - Math.pow(vis.trails, dt * 60);
+  if (fadeK >= 0.999) gl.disable(gl.BLEND);
+  else { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, fadeK); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE); }
+  let u = progCeilSky.u; gl.useProgram(progCeilSky.p);
+  gl.uniform1f(u.uTime, now); gl.uniform1f(u.uAspect, asp);
+  gl.uniform1f(u.uSun, sea.sun); gl.uniform1f(u.uCloud, sea.cloud); gl.uniform1f(u.uFog, sea.fog * (0.7 + 0.5 * dream));
+  gl.uniform1f(u.uRain, sea.rain); gl.uniform1f(u.uCover, Math.min(1, sea.cover)); gl.uniform1f(u.uFoliage, Math.min(1, sea.foliage));
+  gl.uniform1f(u.uDream, dream); gl.uniform1f(u.uTrip, trip); gl.uniform1f(u.uWeird, W.sky);
+  gl.uniform1f(u.uSky, +S.ceilSky); gl.uniform1f(u.uTrees, +S.ceilTrees); gl.uniform1f(u.uWind, windEff); gl.uniform1f(u.uSeed, S.treeSeed | 0);
+  gl.uniform1f(u.uPx, 1.3 / fboH / Math.max(1, 1 / asp));
+  gl.uniform1f(u.uGlowPulse, (0.8 + 0.4 * pulse) * (1 + (vis.glowMul - 1) * react));
+  gl.uniform2f(u.uDrift, CEIL.drift[0], CEIL.drift[1]);
+  // the low autumn sun sits just inside one edge and sinks out of view toward winter (and wanders off when it gets weird)
+  const sa = 2.3 + 0.6 * W.sky * Math.sin(W.wt * 0.23), sr = 0.75 + 0.6 * prog;
+  gl.uniform2f(u.uSunPos, Math.cos(sa) * sr * Math.max(asp, 1), Math.sin(sa) * sr);
+  gl.uniform3fv(u.uTop, sea.top); gl.uniform3fv(u.uHor, sea.hor); gl.uniform3fv(u.uFogCol, sea.fogc); gl.uniform3fv(u.uLight, L);
+  gl.uniform3fv(u.uSunCol, mix3([1.0, 0.78, 0.45], [0.95, 0.95, 1.0], sea.cover));
+  gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // 2. the weather, falling toward you: the Snowfall engine's ceiling field
+  gl.enable(gl.BLEND);
+  u = progP.u; gl.useProgram(progP.p);
+  setCommonUniforms(u, now, vis);
+  gl.uniform2f(u.uDepthWin, 0, 0); gl.uniform1i(u.uMode, 0); gl.uniform1f(u.uFieldR, 0);
+  gl.uniform1f(u.uPulse, pulse); gl.uniform1f(u.uBrightMul, bright);
+  gl.uniform1f(u.uHue, vis.hue * 0.25 * react + trip * now * 0.015); gl.uniform1f(u.uHueSpread, 0.6 * trip);
+  SURGE.wind = SEA.drift * 40 + V.wind * 0.5 * react + V.gustBase;
+  gl.uniform1f(u.uWindPhase, SURGE.wind);
+  gl.uniform1f(u.uSizeVar, 0.6); gl.uniform1f(u.uTurb, (0.4 + 0.6 * windEff) * (1 + (vis.turbMul - 1) * react));
+  gl.uniform1f(u.uDof, Math.min(1, (+S.ceilDepth) * (0.7 + 0.6 * dream)));
+  gl.uniform1f(u.uPush, vis.push * 0.5 * react); gl.uniform1f(u.uLean, -windEff * wdir * 1.4);
+  gl.bindVertexArray(vao);
+  const layer = (w, count, k, sporadic) => {
+    gl.uniform1f(u.uPhaseK, k); gl.uniform1f(u.uPatchy, sporadic ? 0.8 * (+S.sporadic || 0) : 0);
+    const ws = w * (0.5 + 0.5 * react); w *= dens * (sporadic || 1);
+    gl.uniform1f(u.uDensity, Math.min(1, w)); if (w > 0.005 && count > 0) gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, count | 0));
+    if (count > 0) drawSurge(u, count, ws);
+  };
+  // leaves (solid, drawn over), in the tree's autumn palette drying toward browns, lit by the season's light
+  const brown = sea.brown, leafCols = TREE_LEAF_COLS.map(c => mix3(c, [0.36, 0.22, 0.10], Math.max(0, brown - 0.5) * 0.9));
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform1f(u.uLeaf, 1); gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uSize, 0.8 * cs); gl.uniform1f(u.uPhase, V.phase * 0.7);
+  gl.uniform1f(u.uLeafKind, 0); gl.uniform1f(u.uLeafTumble, 0.6 + windEff); gl.uniform1f(u.uLeafSwing, 0.6 + 0.6 * windEff); gl.uniform1f(u.uLeafDetail, 0.6);
+  if (u["uLeafCols[0]"]) gl.uniform3fv(u["uLeafCols[0]"], leafCols.flatMap(c => c.map((v, i) => v * L[i] * 1.5)));
+  layer(sea.leafFall, 900 * wAmt, 0.7, vis.leafDens);
+  // rain streaks (pointing out from the middle as they rush past) and snow glow softly (additive)
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 1); gl.uniform1f(u.uSize, 1.0 * cs); gl.uniform1f(u.uPhase, V.phase * 4.5); gl.uniform1f(u.uTwinkle, 0);
+  gl.uniform3fv(u.uColA, L.map((v, i) => v * [0.55, 0.65, 0.85][i])); gl.uniform3fv(u.uColB, L.map(v => v * 0.8)); gl.uniform1f(u.uThick, 0.8);
+  layer(sea.rain, 6000 * wAmt, 4.5, vis.rainDens);
+  // snow: small and sparse at first, heavier and bigger as winter deepens; sparkles in the dreamlike end
+  gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uSize, (0.45 + 0.45 * heavy) * cs); gl.uniform1f(u.uPhase, V.phase * (0.7 + 0.3 * heavy)); gl.uniform1f(u.uTwinkle, vis.twinkle * 0.5 * react + 0.8 * trip);
+  gl.uniform1f(u.uBokeh, 0.3 + 0.5 * dream); gl.uniform1f(u.uDetail, 0.6); gl.uniform1f(u.uThick, 1.0);
+  gl.uniform3fv(u.uColA, mix3([0.85, 0.92, 1.05], L, 0.3)); gl.uniform3fv(u.uColB, [1, 1, 1]);
+  layer(sea.snow * (1 - 0.75 * W.flakes), (3000 + 9000 * heavy) * wAmt, 0.7 + 0.3 * heavy, 0);
+  // the trippy end: the Snowfall scene's crystal flakes take over in shifting neon, rushing at you or spiralling
+  // down a tunnel, exactly when they take over the tree's view
+  const fl = W.flakes * Math.min(1.2, wAmt);
+  if (fl > 0.01) {
+    const SN = CFG.scenes.snow || DEFAULTS, vort = 0.5 + 0.5 * Math.sin(W.wt * 0.09 + 1.3);
+    const cA = srgb2lin(hex2rgb(SN.colA || "#bfe6ff")), cB = srgb2lin(hex2rgb(SN.colB || "#ffffff"));
+    gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uPatchy, 0); gl.uniform1f(u.uPhaseK, 1);
+    gl.uniform1f(u.uSize, (+SN.size || 1) * (0.7 + 0.3 * fl) * cs); gl.uniform1f(u.uSizeVar, 0.7); gl.uniform1f(u.uPhase, V.phase * (0.8 + 0.6 * fl));
+    gl.uniform1f(u.uBokeh, 0.15); gl.uniform1f(u.uDetail, Math.max(0.8, +SN.detail || 0)); gl.uniform1f(u.uThick, +SN.thick || 1);
+    gl.uniform1f(u.uDof, 0.35); gl.uniform1f(u.uTwinkle, 0.5 + 0.5 * vis.twinkle);
+    gl.uniform1f(u.uHue, W.wt * 0.03 + vis.hue * 0.5); gl.uniform1f(u.uHueSpread, 0.4 + 0.6 * fl);
+    gl.uniform3fv(u.uColA, mix3(cA, [1.0, 0.25, 0.9], 0.7 * fl).map(v => v * 0.7)); gl.uniform3fv(u.uColB, mix3(cB, [0.15, 0.9, 1.0], 0.7 * fl).map(v => v * 0.7));
+    for (const [mode, w] of [[0, 1 - vort], [2, vort]]) {
+      if (fl * w < 0.02) continue;
+      gl.uniform1i(u.uMode, mode); gl.uniform1f(u.uDensity, Math.min(1, fl * w));
+      gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, (1500 + 5000 * fl) | 0));
+    }
+    gl.uniform1i(u.uMode, 0);
+  }
+}
 function frame(nowMs) {
+  if (S.scene !== "ceiling" || REMOTE) return frameScene(nowMs);
+  const keep = S; S = ceilView(keep);
+  try { frameScene(nowMs); } finally { S = keep; }
+}
+function frameScene(nowMs) {
   if (OFFLINE) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, Math.max(0.0005, (nowMs - last) / 1000)); last = nowMs;
   const now = clock();
   const leds = S.scene === "leds";
   let vis = leds ? ledVisuals(dt, now) : computeVisuals(dt, spawnSurge);
   // the seasons tree's trippy end smears everything with trails (without the usual exposure drop)
-  if (S.scene === "tree" && WZ.out && WZ.out.trails > vis.trails / 0.6) vis = { ...vis, trails: 0.6 * WZ.out.trails, expTrails: vis.trails };
+  if (SEASON_SCENES.includes(S.scene) && WZ.out && WZ.out.trails > vis.trails / 0.6) vis = { ...vis, trails: 0.6 * WZ.out.trails, expTrails: vis.trails };
   lastVis = vis;
   updateSurges(now);
-  if (+S.autoShuffle > 0 && E.live) {
+  if (+S.autoShuffle > 0 && E.live && S.scene !== "ceiling") {   // the ceiling only follows the tree's routing (S is the tree's view here)
     if (V.barSeen == null) V.barSeen = E.count.bar;
     if (E.count.bar - V.barSeen >= +S.autoShuffle) { V.barSeen = E.count.bar; shuffleRoutes(true); }
   }
@@ -4628,6 +4858,7 @@ function frame(nowMs) {
     gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   if (S.scene === "tree") { drawTreeScene(now, dt, vis, lean); return finishFrame(now, dt, vis); }
+  if (S.scene === "ceiling") { drawCeilScene(now, dt, vis); return finishFrame(now, dt, vis); }
   let u = progP.u; gl.useProgram(progP.p);
   setCommonUniforms(u, now, vis);
   SURGE.wind = V.wind + V.gustBase;
@@ -4654,12 +4885,12 @@ function finishFrame(now, dt, vis) {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fboTex); gl.uniform1i(c.uTex, 0);
   const ledSc = S.scene === "leds";
   gl.uniform3fv(c.uBg, ledSc ? [0, 0, 0] : hex2rgb(S.bg));
-  gl.uniform3fv(c.uFlashCol, S.scene === "tree" && SEA.cur ? SEA.cur.light.map(v => v * 0.6) : hex2rgb(S.scene === "fire" ? S.fireMid : S.scene === "leaves" ? S.leafCol2 : S.scene === "rain" ? S.rainCol : S.colA));
-  const treeSc = S.scene === "tree";
-  gl.uniform1f(c.uFlash, ledSc ? 0 : vis.flash * (treeSc ? 0.35 + 0.65 * (SEA.trip || 0) : 1));     // LEDs light only themselves
+  gl.uniform3fv(c.uFlashCol, SEASON_SCENES.includes(S.scene) && SEA.cur ? SEA.cur.light.map(v => v * 0.6) : hex2rgb(S.scene === "fire" ? S.fireMid : S.scene === "leaves" ? S.leafCol2 : S.scene === "rain" ? S.rainCol : S.colA));
+  const treeSc = S.scene === "tree", seasonSc = SEASON_SCENES.includes(S.scene);
+  gl.uniform1f(c.uFlash, ledSc ? 0 : vis.flash * (seasonSc ? 0.35 + 0.65 * (SEA.trip || 0) : 1));     // LEDs light only themselves
   const expTr = vis.expTrails ?? vis.trails;
   gl.uniform1f(c.uExposure, ledSc ? 1.7 : S.bright * (expTr > 0 ? (1 - expTr * 0.6) : 1));
-  const Wt = treeSc && WZ.out ? WZ.out : null;             // the trippy end's screen effects
+  const Wt = seasonSc && WZ.out ? WZ.out : null;             // the trippy end's screen effects
   gl.uniform4f(c.uTripA, Wt ? Wt.warp : 0, Wt ? Wt.chroma : 0, Wt ? Wt.kaleido : 0, Wt ? Wt.hue * 0.7 : 0);
   gl.uniform3f(c.uTripB, Wt ? Wt.solar : 0, Wt ? Wt.wt : 0, Wt ? Math.max(Wt.warp, Wt.geo * 0.5) : 0);
   gl.uniform2f(c.uFlip, S.flipX ? 1 : 0, S.flipY ? 1 : 0);
@@ -4669,7 +4900,7 @@ function finishFrame(now, dt, vis) {
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   if (!panel.classList.contains("hidden")) drawMeter(now);
-  if ((TL.uiT = (TL.uiT || 0) + dt) > 0.25 && S.scene === "tree") { TL.uiT = 0; tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: SEA.cur ? SEA.cur.temp : null }); }
+  if ((TL.uiT = (TL.uiT || 0) + dt) > 0.25 && seasonSc) { TL.uiT = 0; tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: SEA.cur ? SEA.cur.temp : null }); }
   FPS.acc += dt; FPS.n++; if (FPS.acc > 1) { FPS.v = FPS.n / FPS.acc; FPS.acc = 0; FPS.n = 0; }
   if (S.showFps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $("fps").textContent = Math.round(fpsN / fpsAcc) + " fps · " + (ledSc ? (S.ledCount | 0) + " LEDs" : (S.count|0) + " flakes"); fpsAcc = 0; fpsN = 0; } }
   requestAnimationFrame(frame);
