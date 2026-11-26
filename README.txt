@@ -25,10 +25,14 @@ Saving setups:
   "📂 Open file…" loads one back and also adds it to the quick list (Shift+1–9).
 
 Seasons tree (🌳):
-  A 3D tree in front of the Three Sisters, seen through a window, moving from golden autumn sun
+  A floating, abstract ponderosa pine (on a drifting island of basalt and cinder) in front of the Three
+  Sisters, seen through a window, moving from golden autumn sun
   through wind and falling leaves and rain (first third) into ever-heavier snow (last two thirds)
   over a set period ("Sun → winter over"). It starts realistic and turns dreamlike near the end
   (aurora, stars, iridescent frost and snow, stronger music reaction).
   The transition bar scrubs the timeline; the status bar shows time through the period and the
-  valley temperature. A wandering temperature decides rain vs snow and builds or melts the snow on
+  valley temperature.
+  The pine's shape changes over the period: a young upswept cone grows tall, sheds its lower limbs and
+  flattens into an old-growth crown, bows under snow, then breaks into slowly counter-rotating floating
+  tiers and trunk drums in the dreamlike end. "Tree shape" picks the seed; "Needle fullness" thins it. A wandering temperature decides rain vs snow and builds or melts the snow on
   the ground, the branches and the mountains (about 12 °C colder at the summits).

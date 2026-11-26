@@ -296,7 +296,7 @@ const SCHEMA = [
     { k:"treeSize",   label:"Tree size",     type:"range", min:0.5, max:1.6, step:0.01, def:1.0 },
     { k:"treeSeed",   label:"Tree shape",    type:"range", min:1,   max:99,  step:1,    def:7 },
     { k:"treeOrbit",  label:"Camera orbit",  type:"range", min:0,   max:1,   step:0.01, def:0.25 },
-    { k:"treeLeaves", label:"Canopy fullness", type:"range", min:0.2, max:1.6, step:0.01, def:1.0 },
+    { k:"treeLeaves", label:"Needle fullness", type:"range", min:0.2, max:1.6, step:0.01, def:1.0 },
     { k:"weatherAmt", label:"Weather amount", type:"range", min:0,  max:2,   step:0.01, def:1.0 },
     { k:"treeDream",  label:"Dreaminess (haze & glow)", type:"range", min:0, max:1, step:0.01, def:0.6 },
   ]},
@@ -1430,46 +1430,72 @@ void main() {
 }`;
 const VS_CANOPY = `#version 300 es
 precision highp float;
-layout(location=0) in vec4 aPos;    // xyz, seed
-layout(location=1) in vec4 aRnd;
-uniform float uFol, uBrown, uLeafPx, uResY, uMaxPoint, uFogAmt;
-uniform vec3 uLight, uFogCol;
-uniform vec3 uTreeCols[4];
+layout(location=0) in vec4 aPos;    // xyz, dab size
+layout(location=1) in vec4 aRnd;    // four stable randoms
+layout(location=2) in vec4 aInfo;   // kind (0 needle tuft, 1 stone), exposure to the sky, presence, depth inside the crown
+uniform float uFol, uBrown, uSnow, uTrip, uLeafPx, uResY, uMaxPoint, uFogAmt;
+uniform vec3 uLight, uFogCol, uSnowCol;
 ${GLSL_TREE}
-out vec4 vCol; out float vRot;
+out vec4 vCol; out float vRot; flat out float vKind;
 void main() {
   vec3 p = aPos.xyz * uScale;
-  float fl = 0.012 * (0.4 + uWind) * uScale;                              // every leaf flutters on its own
+  float needle = 1.0 - aInfo.x;
+  float fl = 0.007 * (0.4 + uWind) * uScale * needle;                     // every tuft quivers on its own
   p += vec3(sin(uSwayT * (1.5 + aRnd.x * 2.0) + aRnd.y * 6.28), sin(uSwayT * (1.2 + aRnd.z) + aRnd.w * 6.0), cos(uSwayT * 1.3 + aRnd.x * 9.0)) * fl;
   vec4 pp = proj(sway(p));
-  // leaves let go one by one as the canopy thins: a stable random subset fades out
-  float keep = 1.0 - smoothstep(uFol - 0.06, uFol + 0.06, aRnd.x);
-  vec3 fall = uTreeCols[int(aRnd.y * 3.999)];
-  vec3 young = vec3(0.50, 0.58, 0.16);                                     // late-summer green-gold
-  vec3 c = mix(young, fall, smoothstep(0.0, 0.4, uBrown + aRnd.z * 0.25));
-  c = mix(c, vec3(0.36, 0.22, 0.10), smoothstep(0.55, 1.0, uBrown + aRnd.w * 0.2));   // drying to brown
-  float lit = 0.65 + 0.55 * clamp(0.5 + aPos.y * 0.4 - aPos.x * 0.3, 0.0, 1.0);
+  vec3 c;
+  float keep = aInfo.z;
+  if (needle > 0.5) {
+    keep *= 1.0 - smoothstep(uFol - 0.05, uFol + 0.05, aRnd.x);            // "fullness" thins a stable random subset
+    c = mix(vec3(0.07, 0.20, 0.09), vec3(0.30, 0.42, 0.13), aRnd.y);        // ponderosa: dark to yellow-green
+    c *= mix(1.0, 0.45, aInfo.w);                                            // deep inside the crown is shaded
+    float yel = 4.0 * uBrown * (1.0 - uBrown) * aInfo.w * step(aRnd.z, 0.6); // autumn: the oldest inner needles turn gold
+    c = mix(c, vec3(0.82, 0.62, 0.20), yel * 0.75);
+    c *= mix(vec3(1.0), vec3(0.75, 0.88, 1.05), uSnow * 0.6);               // winter needles go darker, bluer
+    if (uTrip > 0.001) c += uTrip * 0.2 * (0.5 + 0.5 * cos(6.283 * (vec3(0.0, 0.33, 0.67) + aRnd.x + uTime * 0.03 + aPos.y * 0.6)));
+  } else {
+    c = mix(vec3(0.14, 0.13, 0.14), vec3(0.38, 0.17, 0.09), aRnd.y * aRnd.y); // basalt and red cinder
+    c = mix(c * 0.55, vec3(0.30, 0.21, 0.12), aInfo.y);                       // dark underside, pine-duff top
+  }
+  float lit = 0.6 + 0.6 * clamp(0.5 + aPos.y * 0.25 - aPos.x * 0.4 + 0.3 * aInfo.y, 0.0, 1.0);
   c *= uLight * lit * (0.8 + 0.4 * aRnd.w);
+  float snow = smoothstep(0.3, 0.8, uSnow * aInfo.y + (aRnd.z - 0.5) * 0.35);
+  c = mix(c, uSnowCol * (0.8 + 0.3 * aInfo.y), snow);
+  if (needle < 0.5 && uTrip > 0.001)                                          // glowing seams in the floating stone
+    c += uTrip * step(0.92, aRnd.z) * (1.0 - aInfo.y) * vec3(0.45, 0.7, 1.0) * (0.6 + 0.4 * sin(uTime * 1.5 + aRnd.x * 30.0));
   c = mix(c, uFogCol, clamp(uFogAmt * (0.15 + (pp.z - 3.0) * 0.5), 0.0, 0.7));
-  float px = uLeafPx * uResY * pp.w * (0.6 + 0.8 * aRnd.w);
+  float px = uLeafPx * uResY * pp.w * aPos.w;
   vCol = vec4(c, keep * smoothstep(uMaxPoint * 1.5, uMaxPoint * 0.9, px));
-  vRot = aRnd.z * 6.283 + sin(uSwayT * 2.0 + aRnd.x * 20.0) * 0.4;
+  vRot = aRnd.z * 6.283 + needle * sin(uSwayT * 2.0 + aRnd.x * 20.0) * 0.3;
+  vKind = aInfo.x;
   gl_PointSize = clamp(px, 1.0, uMaxPoint);
   gl_Position = vec4(pp.xy, 0.0, 1.0);
 }`;
 const FS_CANOPY = `#version 300 es
 precision highp float;
-in vec4 vCol; in float vRot;
+in vec4 vCol; in float vRot; flat in float vKind;
 uniform float uDream;
 out vec4 o;
 void main() {
-  vec2 uv = gl_PointCoord * 2.0 - 1.0;
+  if (vCol.a < 0.003) discard;
+  vec2 pc = gl_PointCoord * 2.0 - 1.0;
   float c = cos(vRot), s = sin(vRot);
-  uv = mat2(c, -s, s, c) * uv; uv.x *= 1.55;                               // soft almond-shaped dabs
-  float r = length(uv);
-  if (r > 1.0 || vCol.a < 0.003) discard;
-  float a = pow(1.0 - smoothstep(0.1 + 0.5 * (1.0 - uDream), 1.0, r), 1.4) * vCol.a;
-  o = vec4(vCol.rgb * (1.0 + 0.25 * (1.0 - r)) * a, a);
+  vec2 uv = mat2(c, -s, s, c) * pc;
+  vec3 col = vCol.rgb; float a;
+  if (vKind < 0.5) {                                                         // a starburst of needles around a dense core
+    float r = length(uv);
+    if (r > 1.0) discard;
+    float nd = pow(abs(cos(atan(uv.y, uv.x) * 5.0)), 10.0 - 7.0 * uDream);
+    a = max(smoothstep(0.45, 0.05, r), nd * smoothstep(1.0, 0.3, r) * 0.9);
+    col *= 0.85 + 0.35 * (1.0 - r);
+  } else {                                                                   // angular basalt chunks, lit from the upper left
+    float q = max(abs(uv.x), abs(uv.y) * 1.25);
+    if (q > 1.0) discard;
+    a = smoothstep(1.0, 0.8 - 0.4 * uDream, q);
+    col *= 0.75 + 0.45 * clamp(0.5 - 0.5 * pc.x - 0.5 * pc.y, 0.0, 1.0);
+  }
+  a *= vCol.a;
+  o = vec4(col * a, a);
 }`;
 // sky, sun & god rays, clouds, fog, hills and ground — everything behind the tree
 const FS_SKY = `#version 300 es
@@ -1480,6 +1506,7 @@ uniform vec3 uSkyTop, uSkyHor, uGround, uFogCol, uSunCol;
 uniform vec2 uSunPos;
 uniform float uBands[6];          // snowpack at six elevation bands on the mountains (valley → summits)
 uniform float uTrip;              // 0 = realistic … 1 = dreamlike (aurora, stars, colour)
+uniform vec3 uShadow;             // floating tree's shadow on the ground: x offset, strength, half-width
 out vec4 o;
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -1561,6 +1588,8 @@ void main() {
     vec3 gc = uGround * (0.55 + 0.45 * smoothstep(0.0, gl, uv.y));
     gc += uSkyHor * 0.35 * uRain * smoothstep(gl - 0.2, gl, uv.y) * (0.6 + 0.4 * vn(vec2(p.x * 30.0, uv.y * 4.0)));   // wet reflections
     gc += uSunCol * 0.15 * uSun * exp(-abs(p.x - sp.x) * 2.0) * smoothstep(gl - 0.15, gl, uv.y);
+    float sx = (p.x - uShadow.x) / uShadow.z, sy = (uv.y - uGroundY + 0.004) / (uShadow.z * 0.11);
+    gc *= 1.0 - clamp(uShadow.y, 0.0, 0.6) * exp(-sx * sx - sy * sy);
     col = mix(col, gc, g);
   }
   // fog lying along the horizon, distant rain curtains, and an overall dreamy haze
@@ -1729,54 +1758,183 @@ gl.bindVertexArray(null);
 let burstHead = 0, burstLiveUntil = 0;
 const quadVao = gl.createVertexArray();
 
-/* ---------- Seasons tree: a 3D branching tree grown from a seed ---------- */
+/* ---------- Seasons tree: a floating, abstract ponderosa pine whose shape keeps changing ----------
+   buildPine() fixes the seeded structure (whorls, limbs, twigs, needle tufts, the floating stone, roots);
+   pineFrame() re-poses it every frame from the eased timeline age: a young upswept cone grows tall,
+   sheds its lower limbs and flattens into an old-growth crown, sags under snow, then comes apart into
+   slowly counter-rotating floating tiers in the dreamlike end. */
 function makeRng(seed) { let a = seed >>> 0 || 1; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-function buildTree(seed) {
-  const R = makeRng(seed * 7919 + 13), segs = [], leaves = [], MAXD = 7;
-  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const rot = (v, k, ang) => { const c = Math.cos(ang), s = Math.sin(ang), d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2], x = cross(k, v);
-    return [0, 1, 2].map(i => v[i] * c + x[i] * s + k[i] * d * (1 - c)); };
-  function grow(p, dir, len, r, depth) {
-    // each limb has a slight kink so nothing looks ruler-straight
-    const kink = norm([dir[0] + (R() - .5) * .3, dir[1] + (R() - .5) * .1, dir[2] + (R() - .5) * .3]);
-    const mid = p.map((x, i) => x + dir[i] * len * 0.5), end = mid.map((x, i) => x + kink[i] * len * 0.5);
-    const rm = r * 0.86, re = r * 0.72, dn = depth / MAXD;
-    segs.push([...p, r, ...mid, rm, dn, R()], [...mid, rm, ...end, re, dn, R()]);
-    if (depth >= MAXD - 2) {
-      const n = depth >= MAXD ? 8 : 2;
-      for (let i = 0; i < n; i++) leaves.push([end[0] + (R() - .5) * .24, end[1] + (R() - .5) * .18 + .03, end[2] + (R() - .5) * .24, R(), R(), R(), R(), R()]);
-    }
-    if (depth >= MAXD) return;
-    const n = depth === 0 ? 3 : R() < 0.55 ? 2 : 3;
-    const side = norm(cross(kink, Math.abs(kink[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), ph = R() * 6.283;
+function buildPine(seed) {
+  const R = makeRng(seed * 7919 + 13), whorls = [], tufts = [], rock = [], pebbles = [], roots = [];
+  const rnd4 = () => [R(), R(), R(), R()];
+  const cluster = (w, b, tw, s, n, spread) => {
     for (let i = 0; i < n; i++) {
-      const axis = rot(side, kink, ph + i * 6.283 / n + (R() - .5) * 0.6);
-      let nd = rot(kink, axis, (depth === 0 ? 0.5 : 0.35) + R() * 0.45);
-      nd = norm([nd[0], nd[1] + (depth < 3 ? 0.2 : 0.08), nd[2]]);            // reach up toward the light
-      grow(end, nd, len * (0.70 + R() * 0.14), re * (n === 2 ? 0.82 : 0.74), depth + 1);
+      const th = R() * 6.283, ph = Math.acos(2 * R() - 1), rr = Math.cbrt(R());
+      tufts.push({ w, b, tw, s, j: [Math.sin(ph) * Math.cos(th) * rr, Math.cos(ph) * rr * 0.7, Math.sin(ph) * Math.sin(th) * rr], spread, size: 0.8 + R() * 0.6, rnd: rnd4() });
     }
+  };
+  const nW = 22 + Math.floor(R() * 8);
+  let nSeg = 3;                                         // root flare + spare
+  for (let i = 0; i < nW; i++) {
+    const h = Math.min(0.97, (i + 0.5 + (R() - 0.5) * 0.6) / nW);
+    const k = 3 + (R() < 0.45 ? 1 : 0) + (R() < 0.15 ? 1 : 0), az0 = R() * 6.283, br = [];
+    for (let j = 0; j < k; j++) {
+      const b = { az: az0 + j * 6.283 / k + (R() - .5) * 0.9, len: 0.6 + R() * 0.6, elev: (R() - .5) * 0.35, bend: 0.6 + R() * 0.8, tip: 0.2 + R() * 0.6, twigs: [] };
+      const nt = 1 + Math.floor(R() * 3.5);
+      for (let t = 0; t < nt; t++) b.twigs.push({ at: 0.35 + 0.55 * (t + 0.3 + R() * 0.5) / nt, side: (R() < 0.5 ? -1 : 1) * (0.5 + R() * 0.6), len: 0.2 + R() * 0.25, up: 0.1 + R() * 0.4 });
+      br.push(b); nSeg += 4 + 2 * nt;
+      cluster(i, j, -1, 1.0, 7, 1.0);                   // a big bottlebrush at the limb tip
+      cluster(i, j, -1, 0.72, 4, 0.8);
+      b.twigs.forEach((tw, ti) => { cluster(i, j, ti, 1.0, 5, 0.85); cluster(i, j, ti, 0.5, 2, 0.6); });
+    }
+    whorls.push({ h, br, dir: R() < 0.5 ? -1 : 1, spd: 0.4 + R() * 0.9, ph: R() * 6.283, gap: R() });
+    nSeg += 1;                                          // trunk piece up to this whorl
   }
-  grow([0, -0.9, 0], norm([0.04, 1, 0.02]), 0.5, 0.075, 0);
-  return { segs, leaves };
+  whorls.push({ h: 1, leader: true, br: [{ az: 0, len: 1, elev: 0, bend: 0, tip: 0, twigs: [] }], dir: 1, spd: 0, ph: R() * 6.283, gap: R() });
+  nSeg += 5;
+  cluster(nW, 0, -1, 1.0, 6, 0.7); cluster(nW, 0, -1, 0.55, 4, 0.7);
+  // the floating island: a domed top of pine duff over an irregular inverted cone of basalt and red cinder
+  const R0 = 0.3, lob = [R() * 6.283, R() * 6.283];
+  const outline = a => 1 + 0.18 * Math.sin(a * 3 + lob[0]) + 0.1 * Math.sin(a * 5 + lob[1]);
+  for (let i = 0; i < 560; i++) {
+    const top = R() < 0.36, a = R() * 6.283, lo = outline(a);
+    let r, y;
+    if (top) { r = Math.sqrt(R()) * R0 * lo; y = 0.014 * (1 - r / R0) + (R() - .5) * 0.02; }
+    else { const f = 1 - Math.sqrt(R()); r = R0 * lo * (1 - f) * (0.9 + 0.1 * R()); y = -0.34 * Math.pow(f, 0.9) * (0.8 + 0.4 * R()) - 0.012; }
+    rock.push({ p: [r * Math.cos(a), y, r * Math.sin(a)], size: top ? 1.3 + R() * 0.6 : 1.4 + R() * 1.0, exp: top ? 1 : 0, rnd: rnd4() });
+  }
+  for (let i = 0; i < 13; i++) {
+    const pts = [], n = 3 + Math.floor(R() * 4);
+    for (let k = 0; k < n; k++) pts.push({ j: [(R() - .5) * 0.04, (R() - .5) * 0.03, (R() - .5) * 0.04], size: 0.5 + R() * 0.7, rnd: rnd4() });
+    pebbles.push({ rad: 0.36 + R() * 0.3, y: -0.28 + R() * 0.3, ang: R() * 6.283, spd: (0.03 + R() * 0.06) * (R() < 0.5 ? -1 : 1), ph: R() * 6.283, pts });
+  }
+  const nRoot = 6 + Math.floor(R() * 3);
+  for (let i = 0; i < nRoot; i++) { const f = 0.35 + R() * 0.6, a = R() * 6.283; roots.push({ a, f, r: R0 * outline(a) * (1 - f), len: 0.12 + R() * 0.28, out: 0.2 + R() * 0.7, ph: R() * 6.283 }); }
+  const nPeb = pebbles.reduce((n, p) => n + p.pts.length, 0);
+  return { whorls, tufts, rock, pebbles, roots, maxSeg: nSeg, maxRoot: nRoot * 4, maxPts: rock.length + nPeb + tufts.length,
+    curve: [(R() - .5) * 2, (R() - .5) * 2, R() * 6.283, R() * 6.283] };
 }
-const TREE = { seed: null, nSeg: 0, nLeaf: 0, brVao: gl.createVertexArray(), canVao: gl.createVertexArray(), brBuf: gl.createBuffer(), canBuf: gl.createBuffer() };
+const TREE = { seed: null, def: null, nSeg: 0, nRoot: 0, nBack: 0, nPts: 0, brVao: gl.createVertexArray(), rootVao: gl.createVertexArray(), canVao: gl.createVertexArray(), brBuf: gl.createBuffer(), canBuf: gl.createBuffer() };
 function ensureTree() {
   const seed = S.treeSeed | 0;
   if (TREE.seed === seed) return;
   TREE.seed = seed;
-  const t = buildTree(seed);
-  const b = new Float32Array(t.segs.length * 10); t.segs.forEach((x, i) => b.set(x, i * 10));
-  gl.bindVertexArray(TREE.brVao); gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf); gl.bufferData(gl.ARRAY_BUFFER, b, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 40, 0); gl.vertexAttribDivisor(0, 1);
-  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 40, 16); gl.vertexAttribDivisor(1, 1);
-  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 40, 32); gl.vertexAttribDivisor(2, 1);
-  const c = new Float32Array(t.leaves.length * 8); t.leaves.forEach((x, i) => c.set(x, i * 8));
-  gl.bindVertexArray(TREE.canVao); gl.bindBuffer(gl.ARRAY_BUFFER, TREE.canBuf); gl.bufferData(gl.ARRAY_BUFFER, c, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
-  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+  const d = TREE.def = buildPine(seed);
+  TREE.br = new Float32Array((d.maxSeg + d.maxRoot) * 10); TREE.can = new Float32Array(d.maxPts * 12);
+  gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf); gl.bufferData(gl.ARRAY_BUFFER, TREE.br.byteLength, gl.DYNAMIC_DRAW);
+  [[TREE.brVao, 0], [TREE.rootVao, d.maxSeg * 40]].forEach(([vao, off]) => {      // roots live after the limbs, in their own VAO
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 40, off); gl.vertexAttribDivisor(0, 1);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 40, off + 16); gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 40, off + 32); gl.vertexAttribDivisor(2, 1);
+  });
+  gl.bindVertexArray(TREE.canVao); gl.bindBuffer(gl.ARRAY_BUFFER, TREE.canBuf); gl.bufferData(gl.ARRAY_BUFFER, TREE.can.byteLength, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 48, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 48, 16);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 48, 32);
   gl.bindVertexArray(null);
-  TREE.nSeg = t.segs.length; TREE.nLeaf = t.leaves.length;
+}
+// pose the pine for this frame. age: eased 0..1 timeline position, snow: snow cover, yaw: camera yaw (to split
+// the tufts into those behind and in front of the trunk, since there is no depth buffer), pulse: music pulse
+function pineFrame(t, age, snow, yaw, pulse) {
+  const P = TREE.def, br = TREE.br, cn = TREE.can;
+  const D = sstep(0.55, 1, age), old = sstep(0.1, 0.85, age), H = 0.95 + 0.28 * sstep(0, 0.65, age);
+  const prune = 0.05 + 0.28 * sstep(0.12, 0.8, age), Lmax = (0.36 + 0.12 * old) * H / 1.2;
+  const y0 = -0.47 + 0.02 * Math.sin(t * 0.5) + D * 0.05 * Math.sin(t * 0.21 + 1);
+  const gy = t * 0.012, cg = Math.cos(gy), sg = Math.sin(gy), sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const mix = (a, b, f) => a + (b - a) * f;
+  const trunkR = h => H * (0.042 + 0.012 * old) * Math.pow(1 - 0.92 * Math.min(1, h), 1.1) + 0.003;
+  const rotY = (x, y, z) => [x * cg - z * sg, y, x * sg + z * cg];
+  const trunkAt = w => {                               // trunk centre at a whorl, with a gentle seeded sweep that grows with age
+    const k = 0.02 + 0.05 * old, x = P.curve[0] * k * Math.sin(w.h * 2.4 + P.curve[2]), z = P.curve[1] * k * Math.sin(w.h * 1.9 + P.curve[3]);
+    return rotY(x, y0 + H * w.h * (1 + 0.12 * D) + D * 0.03 * H * Math.sin(t * 0.35 + w.ph), z);
+  };
+  let nb = 0, nr = 0, ci = 0;
+  const seg = (i, a, ra, b, rb, dn) => { const o = i * 10; br[o] = a[0]; br[o + 1] = a[1]; br[o + 2] = a[2]; br[o + 3] = ra; br[o + 4] = b[0]; br[o + 5] = b[1]; br[o + 6] = b[2]; br[o + 7] = rb; br[o + 8] = dn; br[o + 9] = 0; };
+  const limb = (a, ra, b, rb, dn) => seg(nb++, a, ra, b, rb, dn);
+  const pt = (p, size, rnd, kind, exp, pres, inner, idx) => {
+    const o = idx * 12; cn[o] = p[0]; cn[o + 1] = p[1]; cn[o + 2] = p[2]; cn[o + 3] = size;
+    cn[o + 4] = rnd[0]; cn[o + 5] = rnd[1]; cn[o + 6] = rnd[2]; cn[o + 7] = rnd[3];
+    cn[o + 8] = kind; cn[o + 9] = exp; cn[o + 10] = pres; cn[o + 11] = inner;
+  };
+  // stones: the island and its orbiting pebbles (they turn with the tree)
+  for (const r of P.rock) pt(rotY(r.p[0], y0 + r.p[1], r.p[2]), r.size, r.rnd, 1, r.exp, 1, 0, ci++);
+  for (const pb of P.pebbles) {
+    const a = pb.ang + t * pb.spd * (1 + D), rad = pb.rad * (1 + 0.6 * D), c = [rad * Math.cos(a), y0 + pb.y * (1 + 0.8 * D) + 0.02 * Math.sin(t * 0.6 + pb.ph), rad * Math.sin(a)];
+    for (const q of pb.pts) pt([c[0] + q.j[0], c[1] + q.j[1], c[2] + q.j[2]], q.size, q.rnd, 1, 0.8, 1, 0, ci++);
+  }
+  // roots dangle from the underside and wave slowly (more in the dream)
+  for (const r of P.roots) {
+    let p = rotY(r.r * Math.cos(r.a), y0 - 0.34 * r.f * 0.95, r.r * Math.sin(r.a)), rad = 0.013;
+    const L = r.len * (1 + 0.5 * D), ox = Math.cos(r.a + gy) * r.out, oz = Math.sin(r.a + gy) * r.out;
+    for (let k = 1; k <= 4; k++) {
+      const w = 0.25 * Math.sin(t * 0.5 + r.ph + k * 0.9) * (k / 4) * (1 + 2 * D);
+      const q = [p[0] + L / 4 * (ox * 0.6 + w), p[1] - L / 4, p[2] + L / 4 * (oz * 0.6 + w * 0.5)], rr = 0.013 * (1 - k / 4.6) + 0.0015;
+      seg(P.maxSeg + nr++, p, rad, q, rr, 0.9); p = q; rad = rr;
+    }
+  }
+  // trunk: a root flare into the stone, then one piece per whorl; in the dream it breaks into floating drums
+  const base = rotY(0, y0 - 0.03, 0);
+  limb(base, trunkR(0) * 1.7, [base[0], y0 + 0.05, base[2]], trunkR(0.03), 0);
+  let prev = [base[0], y0 + 0.02, base[2]], prevH = 0, back = ci, front = P.maxPts - 1, ti = 0;
+  const nodes = [], tw = [];
+  const hostAt = (n, s) => { const f = s * (n.length - 1), k = Math.min(n.length - 2, Math.floor(f)), u = f - k, a = n[k], b = n[k + 1]; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; };
+  for (let i = 0; i < P.whorls.length; i++) {
+    const w = P.whorls[i], tc = trunkAt(w), g = 1 - D * (0.25 + 0.35 * w.gap);
+    limb(prev, trunkR(prevH), [prev[0] + (tc[0] - prev[0]) * g, prev[1] + (tc[1] - prev[1]) * g, prev[2] + (tc[2] - prev[2]) * g], trunkR(w.h), 0);
+    prev = tc; prevH = w.h;
+    const live = w.leader ? 1 : sstep(-0.03, 0.05, w.h - prune), hc = Math.min(1, Math.max(0, (w.h - prune) / (1 - prune)));
+    // crown outline: a young cone → the rounded, flat-topped crown of an old ponderosa
+    const prof = mix(0.1 + 0.9 * Math.pow(1 - w.h, 0.9), 0.5 + 0.5 * Math.sin(Math.PI * (0.22 + 0.68 * hc)), old);
+    for (let j = 0; j < w.br.length; j++) {
+      const b = w.br[j];
+      let L, el, bend, tip;
+      if (w.leader) { L = H * (0.1 - 0.05 * old); el = 1.5; bend = 0; tip = 0; }
+      else {
+        L = Lmax * prof * b.len * mix(0.18, 1, live) * (1 + 0.15 * D);
+        el = mix(0.42, 0.02 - 0.3 * (1 - hc), old) + b.elev;               // young limbs sweep up, old ones level out and the lowest sag
+        el = mix(el, 0.06 * Math.sin(t * 0.3 + w.ph), D * 0.6);               // dream: tiers flatten into floating discs
+        bend = (0.2 + 0.25 * old + 0.7 * snow * (0.5 + 0.5 * hc)) * b.bend * (1 - 0.5 * D);   // snow load bows them down
+        tip = b.tip * (0.4 + 0.6 * old) * (1 - 0.6 * snow);                   // ponderosa limb tips turn back up
+      }
+      const az = b.az + gy + 0.07 * Math.sin(t * 0.11 * w.spd + w.ph) + D * t * 0.05 * w.dir * w.spd;
+      const hx = Math.cos(az), hz = Math.sin(az), th = s => el - bend * s + tip * Math.max(0, s - 0.6) * 2.5;
+      const off = trunkR(w.h) * 0.6 + D * 0.05 * H;                           // limbs drift free of the trunk in the dream
+      const r0 = trunkR(w.h) * 0.45 * mix(0.5, 1, live) + 0.002;
+      let p = [tc[0] + hx * off, tc[1], tc[2] + hz * off]; nodes.length = 0; nodes.push(p);
+      for (let k = 1; k <= 4; k++) {
+        const a = th((k - 0.5) / 4), q = [p[0] + L / 4 * Math.cos(a) * hx, p[1] + L / 4 * Math.sin(a), p[2] + L / 4 * Math.cos(a) * hz];
+        limb(p, r0 * (1 - 0.8 * (k - 1) / 4), q, r0 * (1 - 0.8 * k / 4), w.leader ? 0.3 : 0.6); nodes.push(q); p = q;
+      }
+      tw.length = 0;
+      b.twigs.forEach((t2, k) => {
+        const s0 = hostAt(nodes, t2.at), ca = Math.cos(t2.side), sa = Math.sin(t2.side);
+        const dx = hx * ca - hz * sa, dz = hz * ca + hx * sa, te = th(t2.at) + t2.up - 0.4 * snow, tl = t2.len * L * live, rt = r0 * (1 - 0.8 * t2.at) * 0.55;
+        const m = [s0[0] + tl / 2 * Math.cos(te) * dx, s0[1] + tl / 2 * Math.sin(te), s0[2] + tl / 2 * Math.cos(te) * dz];
+        const e = [m[0] + tl / 2 * Math.cos(te + 0.15) * dx, m[1] + tl / 2 * Math.sin(te + 0.15), m[2] + tl / 2 * Math.cos(te + 0.15) * dz];
+        if (live > 0.02) { limb(s0, rt, m, rt * 0.6, 0.9); limb(m, rt * 0.6, e, rt * 0.25, 1); }
+        tw[k] = [s0, m, e];
+      });
+      // needle tufts on this limb and its twigs
+      for (; ti < P.tufts.length && P.tufts[ti].w === i && P.tufts[ti].b === j; ti++) {
+        const f = P.tufts[ti], host = f.tw < 0 ? hostAt(nodes, f.s) : hostAt(tw[f.tw], f.s);
+        const cr = 0.05 * H / 1.2 * f.spread * mix(0.6, 1, live) * (1 + 0.6 * D) * (1 + (pulse - 1) * 0.4);
+        const sw = D * t * 0.25 * (f.rnd[0] - 0.5) * 2, cs = Math.cos(sw), ss = Math.sin(sw);   // dream: tufts swirl loose
+        const jx = f.j[0] * cs - f.j[2] * ss, jz = f.j[0] * ss + f.j[2] * cs, jy = f.j[1] * (1 - 0.3 * snow) - 0.25 * snow;
+        const pos = [host[0] + jx * cr, host[1] + jy * cr, host[2] + jz * cr];
+        const inner = (f.tw < 0 ? (1 - f.s) * 0.9 : 0.3) + (1 - hc) * 0.15 * (1 - D);
+        const exp = Math.min(1, Math.max(0, 0.5 + f.j[1] * 0.6 + 0.2 * hc)) * (0.65 + 0.35 * hc);
+        const vz = -sy * (pos[0] - tc[0]) + cy * (pos[2] - tc[2]);
+        pt(pos, f.size * (1 + 0.3 * old + 0.2 * D) * mix(0.75, 1, live), f.rnd, 0, exp, live, Math.min(1, inner), vz > 0 ? back++ : front--);
+      }
+    }
+  }
+  TREE.nSeg = nb; TREE.nRoot = nr; TREE.nBack = back; TREE.nPts = P.maxPts;
+  gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, br, 0, nb * 10);
+  gl.bufferSubData(gl.ARRAY_BUFFER, P.maxSeg * 40, br, P.maxSeg * 10, nr * 10);
+  gl.bindBuffer(gl.ARRAY_BUFFER, TREE.canBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cn);
+  return { H, y0, D };
 }
 
 /* ---------- season timeline: sun → wind & leaves → rain → snow → deep winter ---------- */
@@ -1867,6 +2025,8 @@ function seasonName(p) { let best = SEASONS[0]; for (const k of SEASONS) if (Mat
 const SEA = { cur: null, swayT: 0, yaw: 0.4, drift: 0 };
 function seasonStep(dt) {
   const pr = tlProgress(), tgt = seasonAt(pr), cl = climateAt(pr);
+  // the pine's shape follows the timeline more slowly still, so a loop back to the start regrows it instead of snapping
+  SEA.age = SEA.age == null ? pr : SEA.age + (pr - SEA.age) * (1 - Math.exp(-dt / 6));
   // weather and snow cover come from the climate model, not straight from the keyframes
   tgt.rain = cl.precip * (1 - cl.snowFrac); tgt.snow = cl.precip * cl.snowFrac;
   tgt.cover = Math.min(1, cl.ground); tgt.bands = cl.bands.slice(); tgt.temp = cl.temp;
@@ -2817,6 +2977,7 @@ function drawTreeScene(now, dt, vis, lean) {
   const scale = +S.treeSize, focal = 1.9, dist = 3.4, pitch = 0.06, camY = 0.05 * scale;
   const groundY = 0.5 + 0.5 * ((-0.9 * scale - camY) * focal / dist), horizon = Math.min(0.62, groundY + 0.07);
   const mix3 = (a, b, f) => a.map((v, i) => v + (b[i] - v) * f);
+  const pose = pineFrame(now, SEA.age, Math.min(1, sea.cover), yaw, pulse);
   const L = sea.light.map(v => v * (0.92 + 0.12 * bright));
 
   // 1. sky & ground. With trails off it is opaque; with trails it blends over the previous frame so
@@ -2833,6 +2994,8 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform3fv(u.uSkyTop, sea.top); gl.uniform3fv(u.uSkyHor, sea.hor); gl.uniform3fv(u.uGround, sea.ground);
   gl.uniform3fv(u.uFogCol, sea.fogc); gl.uniform3fv(u.uSunCol, mix3([1.0, 0.78, 0.45], [0.95, 0.95, 1.0], sea.cover));
   gl.uniform2f(u.uSunPos, 0.24, horizon + 0.34 - 0.12 * tlProgress());
+  // the floating tree's soft shadow on the meadow: offset away from the sun, fainter when it is overcast or the tree drifts up
+  gl.uniform3f(u.uShadow, 0.06 * sea.sun * scale, 0.45 * (0.35 + 0.65 * sea.sun) * (1 - 0.3 * pose.D) * (1 - 2 * (pose.y0 + 0.47)), 0.2 * scale);
   if (u["uBands[0]"]) gl.uniform1fv(u["uBands[0]"], sea.bands);
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -2842,22 +3005,27 @@ function drawTreeScene(now, dt, vis, lean) {
     gl.uniform1f(u.uPitch, pitch); gl.uniform1f(u.uDist, dist); gl.uniform1f(u.uFocal, focal); gl.uniform1f(u.uCamY, camY);
     gl.uniform1f(u.uWind, windEff); gl.uniform1f(u.uWindLean, windEff * wdir * 0.8); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uSwayT, SEA.swayT);
   };
-  // 2. branches
-  u = progBr.u; gl.useProgram(progBr.p); cam(u);
-  gl.uniform1f(u.uMinR, 1.1 / fboH);
-  gl.uniform3fv(u.uBark, sea.bark); gl.uniform3fv(u.uLight, L); gl.uniform3fv(u.uFogCol, sea.fogc);
-  gl.uniform3fv(u.uSnowCol, mix3([0.85, 0.9, 1.0], L, 0.3));
-  gl.uniform1f(u.uSnow, sea.cover); gl.uniform1f(u.uWet, Math.min(1, sea.rain * 1.2)); gl.uniform1f(u.uFogAmt, sea.fog); gl.uniform1f(u.uDream, dream);
-  gl.bindVertexArray(TREE.brVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, TREE.nSeg);
-  // 3. canopy
+  // 2–3. the pine, painter's order (no depth buffer): roots, stone + tufts behind the trunk, trunk & limbs, tufts in front
   const brown = sea.brown, leafCols = TREE_LEAF_COLS.map(c => mix3(c, [0.36, 0.22, 0.10], Math.max(0, brown - 0.5) * 0.9));
-  u = progCan.u; gl.useProgram(progCan.p); cam(u);
-  gl.uniform1f(u.uFol, sea.foliage * Math.min(1, S.treeLeaves)); gl.uniform1f(u.uBrown, brown);
-  gl.uniform1f(u.uLeafPx, 0.028 * Math.max(0.6, S.treeLeaves) * Math.sqrt(pulse)); gl.uniform1f(u.uResY, fboH); gl.uniform1f(u.uMaxPoint, MAX_POINT);
-  gl.uniform1f(u.uFogAmt, sea.fog); gl.uniform3fv(u.uLight, L); gl.uniform3fv(u.uFogCol, sea.fogc);
-  if (u["uTreeCols[0]"]) gl.uniform3fv(u["uTreeCols[0]"], leafCols.flat());
-  gl.uniform1f(u.uDream, dream);
-  gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, 0, TREE.nLeaf);
+  const snowCol = mix3([0.85, 0.9, 1.0], L, 0.3);
+  const uB = progBr.u, uC = progCan.u;
+  gl.useProgram(progBr.p); cam(uB);
+  gl.uniform1f(uB.uMinR, 1.1 / fboH);
+  gl.uniform3fv(uB.uBark, mix3(sea.bark, [0.50, 0.27, 0.14], 0.55));        // ponderosa's cinnamon-orange bark plates
+  gl.uniform3fv(uB.uLight, L); gl.uniform3fv(uB.uFogCol, sea.fogc); gl.uniform3fv(uB.uSnowCol, snowCol);
+  gl.uniform1f(uB.uSnow, sea.cover); gl.uniform1f(uB.uWet, Math.min(1, sea.rain * 1.2)); gl.uniform1f(uB.uFogAmt, sea.fog); gl.uniform1f(uB.uDream, dream);
+  gl.bindVertexArray(TREE.rootVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, TREE.nRoot);
+  gl.useProgram(progCan.p); cam(uC);
+  gl.uniform1f(uC.uFol, Math.min(1, 0.15 + 0.85 * S.treeLeaves)); gl.uniform1f(uC.uBrown, brown);
+  gl.uniform1f(uC.uSnow, Math.min(1, sea.cover)); gl.uniform1f(uC.uTrip, trip); gl.uniform3fv(uC.uSnowCol, snowCol);
+  gl.uniform1f(uC.uLeafPx, 0.026 * Math.max(0.7, S.treeLeaves) * Math.sqrt(pulse)); gl.uniform1f(uC.uResY, fboH); gl.uniform1f(uC.uMaxPoint, MAX_POINT);
+  gl.uniform1f(uC.uFogAmt, sea.fog); gl.uniform3fv(uC.uLight, L); gl.uniform3fv(uC.uFogCol, sea.fogc);
+  gl.uniform1f(uC.uDream, dream);
+  gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, 0, TREE.nBack);
+  gl.useProgram(progBr.p);
+  gl.bindVertexArray(TREE.brVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, TREE.nSeg);
+  gl.useProgram(progCan.p);
+  gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, TREE.nBack, TREE.nPts - TREE.nBack);
 
   // 4. weather: falling leaves, rain and snow cross-fade (each fades a random subset in or out, never all at once)
   u = progP.u; gl.useProgram(progP.p);
