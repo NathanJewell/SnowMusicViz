@@ -93,3 +93,17 @@ Seasons tree (🌳):
   near zero, valley-fog inversions with sun and melt on the ridges, cold snaps, storm cycles, windstorms that
   strip snow off the summits) and 0.4–2.5 min flickers (sun breaks, squalls, calms, gusts, lulls). The current
   one is named after the season in the status bar. The default 15 min period has none.
+
+Seasons ceiling (🌤):
+  A ceiling companion to the Seasons tree, meant for a separate screen or tab (e.g. a projector on the
+  ceiling while another display shows the tree). It is always PAIRED with 🌳 Seasons tree: the same moment of
+  the same season on the one shared clock (run by the source tab while any display shows the tree or the
+  ceiling), and the tree's settings — "Sun → winter over", weather amount, dreaminess, tree shape (seed), motion,
+  colour and audio routing — so both screens rain, snow, drop leaves, glitch and go neon together.
+  What differs is the view and the engine: you are lying on your back in a clearing looking straight up, and
+  the weather is drawn with the Snowfall scene's ceiling mode, so leaves, rain streaks and flakes rush toward
+  you out of a sky lit by the season (cloud deck, low autumn sun, stars and aurora in the dreamlike end, plasma
+  skies and the crystal-flake vortex in the trippy end). The tree's timeline bar shows on both tabs.
+  Its own settings only frame the view: Sky overhead (0 = particles only), Treetops (a ring of pine and
+  broadleaf crowns seen from below, golden in autumn, bare and snow-laden later), Particle amount, Particle
+  size and Depth blur, plus six looks (keys 1–6). Edge fade and the other projector settings apply as usual.
