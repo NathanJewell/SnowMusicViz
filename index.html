@@ -2450,6 +2450,112 @@ void main() {
   }
   o = vec4(col, 1.0);
 }`;
+// 🦃 Thanksgiving only: an atmosphere overlay on top of the tree's sky (premultiplied alpha, drawn twice).
+// Back pass (uFront = 0, behind the tree): high cirrus, a lit cumulus / stratocumulus deck on a perspective
+// plane with silver linings, ragged low scud in the rain, mist clinging to the mountains, cloud shadows
+// sliding over the meadow, sunbeams through broken cloud and a rainbow when the sun comes out after rain.
+// Front pass (uFront = 1, between the tree and the near weather): ground fog wisps along the meadow,
+// slow fog banks rolling through, and a faint drizzle veil.
+const FS_ATMOS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uTime, uAspect, uHorizon, uGroundY, uSun, uCloud, uFog, uRain, uWind, uDrift, uRainbow, uFront, uAmt;
+uniform vec2 uSunPos;
+uniform vec3 uSkyHor, uFogCol, uSunCol, uLight;
+out vec4 o;
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
+float fbm3(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * vn(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s / 0.875; }
+vec4 over(vec4 dst, vec3 c, float a) { return vec4(c * a + dst.rgb * (1.0 - a), a + dst.a * (1.0 - a)); }
+void main() {
+  vec2 uv = vUv, p = vec2((uv.x - 0.5) * uAspect, uv.y);
+  float hz = uHorizon, dy = uv.y - hz;
+  vec2 sp = vec2((uSunPos.x - 0.5) * uAspect, uSunPos.y), dv = p - sp; float d = length(dv);
+  float cov = clamp(uCloud, 0.0, 1.0), broken = clamp(4.0 * cov * (1.0 - cov), 0.0, 1.0);
+  float wsp = 0.4 + uWind;
+  vec4 R = vec4(0.0);
+  if (uFront < 0.5) {
+    // rainbow: an arc around the antisolar point, opposite the sun and below the horizon; drawn first so cloud covers it
+    if (uRainbow > 0.002) {
+      vec2 rc = vec2(-sp.x * 0.9, hz - 0.8 * (sp.y - hz));
+      float rr = length(p - rc), R1 = 0.62;
+      float dr = (rr - R1) / 0.038, dr2 = (rr - R1 * 1.28) / 0.05;
+      vec3 hsv1 = clamp(abs(fract(clamp(0.5 - 0.5 * dr, 0.0, 1.0) * 0.78 + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+      vec3 hsv2 = clamp(abs(fract(clamp(0.5 + 0.5 * dr2, 0.0, 1.0) * 0.78 + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+      float b1 = smoothstep(1.25, 0.55, abs(dr)), b2 = smoothstep(1.25, 0.55, abs(dr2)) * 0.35;
+      float inside = smoothstep(R1, R1 * 0.6, rr) * 0.06;                                   // the sky is brighter inside the bow
+      float patchy = 0.45 + 0.55 * fbm3(vec2(atan(p.y - rc.y, p.x - rc.x) * 5.0 + uTime * 0.01, 1.3));   // where the rain curtains are
+      float m = uRainbow * patchy * smoothstep(-0.01, 0.05, dy);
+      R.rgb += (hsv1 * b1 * 0.32 + hsv2 * b2 * 0.32 + uLight * inside) * m;
+    }
+    if (dy > 0.0) {
+      // high cirrus: fair-weather streaks that fade out as the deck thickens
+      float ci = fbm(vec2(p.x * 1.1 + uDrift * 1.5 + uTime * 0.0025, uv.y * 10.0 + 0.8 * fbm(p * 2.5 + 4.0)));
+      float ca = smoothstep(0.52, 0.85, ci) * 0.38 * smoothstep(0.05, 0.35, dy) * (1.0 - smoothstep(0.55, 0.95, cov));
+      R = over(R, mix(uLight, uSunCol, 0.35) * 0.95 + uSunCol * uSun * exp(-d * 3.0) * 0.6, ca);
+      // the main deck on a plane overhead: big near the top of the frame, flattening into bands toward the horizon
+      float z = 0.32 / (dy + 0.04);
+      vec2 cq = vec2(p.x * z * 2.2 + uDrift * 12.0 + uTime * 0.01 * wsp, z * 3.2 + uTime * 0.004);
+      vec2 wq = vec2(fbm3(cq * 0.6 + 3.1), fbm3(cq * 0.6 + 8.3));
+      vec2 cw = cq + 1.3 * wq;
+      float n = fbm(cw);
+      float thr = mix(0.58, 0.26, cov);
+      float dens = smoothstep(thr, thr + 0.14 + 0.1 * cov, n);
+      vec2 toSun = normalize(vec2(sp.x - p.x, sp.y - uv.y) + 1e-4);
+      float n2 = fbm(cw + toSun * vec2(0.22, 0.12));                                          // self-shadowing toward the sun
+      float lit = clamp(0.5 + (n - n2) * 7.0, 0.0, 1.0);
+      vec3 dark = mix(uSkyHor, vec3(dot(uSkyHor, vec3(0.333))), 0.6) * mix(0.62, 0.36, uRain);
+      vec3 light = uLight * mix(1.05, 0.72, uRain) + uSunCol * 0.3 * uSun;
+      vec3 cc = mix(dark, light, clamp(lit * (0.3 + 0.7 * uSun) + 0.22 - 0.15 * cov * dens, 0.0, 1.0));
+      cc *= 0.8 + 0.45 * smoothstep(0.25, 0.75, fbm3(cw * 2.7 + 5.0));                           // rolls & lumps in the deck
+      cc += uSunCol * uSun * exp(-d * 4.0) * (1.0 - smoothstep(0.05, 0.7, dens)) * 1.4;        // silver linings near the sun
+      cc = mix(cc, uSkyHor, exp(-dy * 9.0) * 0.65);                                           // distant cloud melts into the haze
+      float lo = mix(0.13, 0.0, smoothstep(0.55, 0.95, cov));                                  // fair-weather cloud stays above the summits; storms swallow them
+      float ka = dens * (0.78 + 0.2 * cov) * smoothstep(lo, lo + 0.12, dy);
+      R = over(R, cc, ka);
+      // sunbeams fanning out through the gaps in a broken deck
+      float ang = atan(dv.y, dv.x);
+      float beams = pow(vn(vec2(ang * 16.0, uTime * 0.025)) * vn(vec2(ang * 7.0 + 3.0, uTime * 0.015)), 1.5);
+      float bm = beams * broken * uSun * exp(-d * 1.4) * (1.0 - 0.6 * dens) * (0.55 + 0.45 * smoothstep(0.0, -0.8, dv.y / max(d, 1e-3)));
+      R.rgb += uSunCol * bm * 0.4;
+      // ragged low scud racing under the rain clouds
+      float sq = fbm(vec2(p.x * 2.4 + uDrift * 14.0 + uTime * 0.02 * wsp, uv.y * 5.5 + uTime * 0.004));
+      float sa = smoothstep(0.52, 0.78, sq) * smoothstep(0.03, 0.1, dy) * (1.0 - smoothstep(0.25, 0.45, dy)) * clamp(uRain * 1.2 + cov * 0.25 - 0.15, 0.0, 0.75);
+      R = over(R, mix(dark, uFogCol, 0.4) * 0.85, sa);
+    }
+    // mist clinging to the mountain flanks and pooling along the foothills
+    float mm = fbm(vec2(p.x * 3.2 + uDrift * 3.0 + uTime * 0.007 * wsp, dy * 16.0 - uTime * 0.003));
+    float ma = smoothstep(0.32, 0.72, mm) * exp(-pow((dy - 0.055) / 0.055, 2.0)) * clamp(uFog * 0.95 + uRain * 0.3, 0.0, 0.8);
+    R = over(R, uFogCol * 1.04 + uSunCol * 0.12 * uSun, ma);
+    // cloud shadows sliding over the meadow on a bright, broken day
+    if (dy < 0.0) {
+      float sh = smoothstep(0.42, 0.66, fbm(vec2(p.x * 1.4 + uDrift * 5.0 + uTime * 0.0035 * wsp, -dy * 3.0 + 0.4)));
+      R = over(R, vec3(0.0), sh * broken * uSun * 0.32);
+    }
+  } else {
+    // ground fog: wisps hugging the meadow, two layers drifting at different speeds (parallax)
+    float fogA = smoothstep(0.15, 0.7, uFog);
+    float h = uv.y - uGroundY;
+    float n1 = fbm(vec2(p.x * 1.6 - uTime * 0.012 * wsp - uDrift * 4.0, uv.y * 5.0 + uTime * 0.01));
+    float n2 = fbm3(vec2(p.x * 3.6 - uTime * 0.03 * wsp - uDrift * 8.0, uv.y * 9.0 - uTime * 0.02));
+    // a light drizzle veil over everything
+    float veil = uRain * 0.1 * (0.6 + 0.4 * fbm3(vec2(p.x * 2.0 - uTime * 0.05, uv.y * 2.0 + uTime * 0.12)));
+    vec3 fc = uFogCol * (0.92 + 0.16 * n1) + uSunCol * uSun * 0.22 * exp(-d * 1.5);         // forward-scattered sun glow
+    R = over(R, fc, veil);
+    fc *= 1.08;
+    // slow fog banks rolling through when it's really foggy (kept thin so the tree still reads)
+    float bk = smoothstep(0.5, 0.85, fbm(vec2(p.x * 0.7 - uTime * 0.006 * wsp - uDrift * 2.0, uv.y * 1.7 + 3.0)));
+    R = over(R, fc, bk * smoothstep(0.4, 0.85, uFog) * 0.26 * (1.0 - smoothstep(0.5, 0.85, uv.y)));
+    float layerH = 0.05 + 0.12 * fogA;
+    float g = exp(-max(h + 0.015, 0.0) / layerH);
+    float wisp = smoothstep(0.3, 0.72, n1 * 0.62 + n2 * 0.48);
+    float ga = g * wisp * (0.25 + 0.75 * fogA) * 0.8 * mix(0.55, 1.0, smoothstep(0.0, max(uGroundY, 0.05), uv.y));
+    R = over(R, fc, ga);
+  }
+  o = R * uAmt;
+}`;
 // looking out through a window: wooden frame & sill, frost creeping in from the pane edges as it gets
 // colder, raindrops on the glass, snow piling on the ledges, a faint reflection of the warm room
 const FS_WINDOW = `#version 300 es
@@ -2707,6 +2813,7 @@ out vec2 vUv;
 void main(){ vec2 p = P[gl_VertexID]; vUv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`, FS_FIRE);
 const progF = program(VS_QUAD, FS_FADE);
 const progSky = program(VS_QUAD, FS_SKY);
+const progAtmos = program(VS_QUAD, FS_ATMOS);   // 🦃 Thanksgiving's clouds & fog
 const progCeilSky = program(VS_QUAD, FS_CEIL_SKY);
 const progBr = program(VS_BRANCH, FS_BRANCH);
 const progCan = program(VS_CANOPY, FS_CANOPY);
@@ -3252,6 +3359,7 @@ function seasonName(p) {
 }
 // the shown season eases toward the timeline's target, so jumps (scrubbing, looping) dissolve slowly instead of snapping
 const SEA = { cur: null, swayT: 0, yaw: 0.4, drift: 0 };
+const ATM = { wet: 0, fog: 0 };                    // 🦃 Thanksgiving's atmosphere: lingering wetness (rainbows), breathing fog
 function seasonStep(dt) {
   const pr = tlProgress(), tgt = seasonAt(pr), cl = climateAt(pr);
   // the pine's shape follows the timeline more slowly still, so a loop back to the start regrows it instead of snapping
@@ -4742,7 +4850,8 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform1f(u.uGlowPulse, (0.8 + 0.4 * pulse) * (1 + (vis.glowMul - 1) * react));
   gl.uniform3fv(u.uSkyTop, sea.top); gl.uniform3fv(u.uSkyHor, sea.hor); gl.uniform3fv(u.uGround, sea.ground);
   gl.uniform3fv(u.uFogCol, sea.fogc); gl.uniform3fv(u.uSunCol, mix3([1.0, 0.78, 0.45], [0.95, 0.95, 1.0], sea.cover));
-  gl.uniform2f(u.uSunPos, 0.24 + 0.22 * W.sky * Math.sin(W.wt * 0.23), 0.645 - 0.12 * tlProgress() + 0.14 * W.sky * Math.cos(W.wt * 0.23));   // the sun wanders off
+  const sunUv = [0.24 + 0.22 * W.sky * Math.sin(W.wt * 0.23), 0.645 - 0.12 * tlProgress() + 0.14 * W.sky * Math.cos(W.wt * 0.23)];
+  gl.uniform2f(u.uSunPos, sunUv[0], sunUv[1]);   // the sun wanders off
   // the floating tree's soft shadow on the meadow: offset away from the sun, fainter when it is overcast or the tree drifts up
   gl.uniform3f(u.uShadow, 0.06 * sea.sun * tScale, 0.45 * (0.35 + 0.65 * sea.sun) * (1 - 0.3 * pose.D) * Math.min(1.2, Math.max(0.15, 1 - 1.5 * ((pose.y0 + 0.47) * tScale + FIT.lift))), 0.2 * tScale);
   if (u["uBands[0]"]) gl.uniform1fv(u["uBands[0]"], sea.bands);
@@ -4761,6 +4870,28 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  // 🦃 Thanksgiving only: clouds, fog, sunbeams and rainbows over the sky (back) and along the meadow (front)
+  const thx = THX();
+  if (thx) {
+    // the ground stays wet a while after the rain stops: a sun break then brings a rainbow
+    const wetT = Math.min(1, sea.rain * 1.4 + sea.snow * 0.4);
+    ATM.wet += (wetT - ATM.wet) * (1 - Math.exp(-dt / (wetT > ATM.wet ? 3 : 45)));
+    // the fog breathes: banks roll in and thin out over a few minutes
+    ATM.fog = Math.min(1, sea.fog * (0.8 + 0.45 * (0.5 + 0.5 * Math.sin(now * 0.017 + 1.3) * Math.sin(now * 0.0061 + 0.4))));
+  }
+  const drawAtmos = front => {
+    const a = progAtmos.u; gl.useProgram(progAtmos.p);
+    gl.uniform1f(a.uTime, now); gl.uniform1f(a.uAspect, asp); gl.uniform1f(a.uHorizon, horizon); gl.uniform1f(a.uGroundY, groundY);
+    gl.uniform1f(a.uSun, Math.min(1, sea.sun)); gl.uniform1f(a.uCloud, sea.cloud); gl.uniform1f(a.uFog, ATM.fog); gl.uniform1f(a.uRain, Math.min(1, sea.rain));
+    gl.uniform1f(a.uWind, Math.min(2, windEff)); gl.uniform1f(a.uDrift, SEA.drift);
+    gl.uniform1f(a.uRainbow, ATM.wet * sstep(0.3, 0.7, sea.sun) * (1 - 0.6 * sea.cloud) * (1 - 0.7 * Math.min(1, sea.rain)));
+    gl.uniform1f(a.uFront, front); gl.uniform1f(a.uAmt, fadeK * (1 - 0.6 * W.sky));
+    gl.uniform2f(a.uSunPos, sunUv[0], sunUv[1]);
+    gl.uniform3fv(a.uSkyHor, sea.hor); gl.uniform3fv(a.uFogCol, sea.fogc); gl.uniform3fv(a.uLight, L);
+    gl.uniform3fv(a.uSunCol, mix3([1.0, 0.78, 0.45], [0.95, 0.95, 1.0], sea.cover));
+    gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+  if (thx) drawAtmos(0);
   const cam = u => {
     gl.uniform1f(u.uTime, now); gl.uniform1f(u.uAspect, asp); gl.uniform1f(u.uYaw, yaw);
     gl.uniform1f(u.uPitch, pitch); gl.uniform1f(u.uDist, dist); gl.uniform1f(u.uFocal, focal); gl.uniform1f(u.uCamY, camY);
@@ -4883,6 +5014,7 @@ function drawTreeScene(now, dt, vis, lean) {
   drawWeather([-1, TREE_FRONT]);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   drawPine();
+  if (thx) { drawAtmos(1); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
   drawWeather([TREE_FRONT, 2]);
 
   // 6. the window we're looking through
