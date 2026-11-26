@@ -2404,7 +2404,7 @@ function buildPine(seed) {
   const nRoot = 6 + Math.floor(R() * 3);
   for (let i = 0; i < nRoot; i++) { const f = 0.35 + R() * 0.6, a = R() * 6.283; roots.push({ a, f, r: R0 * outline(a) * (1 - f), len: 0.12 + R() * 0.28, out: 0.2 + R() * 0.7, ph: R() * 6.283 }); }
   const nPeb = pebbles.reduce((n, p) => n + p.pts.length, 0), broad = buildBroadleaf(seed);
-  return { whorls, tufts, rock, pebbles, roots, broad, maxSeg: nSeg + broad.nodes.length * 2, maxRoot: nRoot * 4,
+  return { whorls, tufts, rock, pebbles, roots, broad, maxSeg: nSeg + broad.nodes.length * 2, maxRoot: nRoot * 4, maxTrunk: whorls.length + 4,
     maxPts: rock.length + nPeb + tufts.length + broad.leaves.length, curve: [(R() - .5) * 2, (R() - .5) * 2, R() * 6.283, R() * 6.283] };
 }
 // the autumn broadleaf the pine grows out of: the original branching tree, kept as a hierarchy of limbs
@@ -2463,15 +2463,15 @@ if (SISTERS_DEM) {
   };
   load(SISTERS_DEM.a, "a"); load(SISTERS_DEM.b, "b"); if (SISTERS_DEM.c) load(SISTERS_DEM.c, "c");
 }
-const TREE = { seed: null, def: null, nSeg: 0, nRoot: 0, nBack: 0, nPts: 0, brVao: gl.createVertexArray(), rootVao: gl.createVertexArray(), canVao: gl.createVertexArray(), brBuf: gl.createBuffer(), canBuf: gl.createBuffer() };
+const TREE = { seed: null, def: null, nSeg: 0, nRoot: 0, nBack: 0, nPts: 0, brVao: gl.createVertexArray(), rootVao: gl.createVertexArray(), trunkVao: gl.createVertexArray(), canVao: gl.createVertexArray(), brBuf: gl.createBuffer(), canBuf: gl.createBuffer() };
 function ensureTree() {
   const seed = S.treeSeed | 0;
   if (TREE.seed === seed) return;
   TREE.seed = seed;
   const d = TREE.def = buildPine(seed);
-  TREE.br = new Float32Array((d.maxSeg + d.maxRoot) * 10); TREE.can = new Float32Array(d.maxPts * 12);
+  TREE.br = new Float32Array((d.maxSeg + d.maxRoot + d.maxTrunk) * 10); TREE.can = new Float32Array(d.maxPts * 12);
   gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf); gl.bufferData(gl.ARRAY_BUFFER, TREE.br.byteLength, gl.DYNAMIC_DRAW);
-  [[TREE.brVao, 0], [TREE.rootVao, d.maxSeg * 40]].forEach(([vao, off]) => {      // roots live after the limbs, in their own VAO
+  [[TREE.brVao, 0], [TREE.rootVao, d.maxSeg * 40], [TREE.trunkVao, (d.maxSeg + d.maxRoot) * 40]].forEach(([vao, off]) => {      // roots, then the trunk, live after the limbs, each in its own VAO
     gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 40, off); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 40, off + 16); gl.vertexAttribDivisor(1, 1);
@@ -2501,9 +2501,10 @@ function pineFrame(t, age, snow, yaw, pulse) {
     const k = 0.02 + 0.05 * old, x = P.curve[0] * k * Math.sin(w.h * 2.4 + P.curve[2]), z = P.curve[1] * k * Math.sin(w.h * 1.9 + P.curve[3]);
     return rotY(x, y0 + H * w.h * (1 + 0.12 * D) + D * 0.03 * H * Math.sin(t * 0.35 + w.ph), z);
   };
-  let nb = 0, nr = 0, ci = 0;
+  let nb = 0, nr = 0, nt = 0, ci = 0;
   const seg = (i, a, ra, b, rb, dn) => { const o = i * 10; br[o] = a[0]; br[o + 1] = a[1]; br[o + 2] = a[2]; br[o + 3] = ra; br[o + 4] = b[0]; br[o + 5] = b[1]; br[o + 6] = b[2]; br[o + 7] = rb; br[o + 8] = dn; br[o + 9] = 0; };
   const limb = (a, ra, b, rb, dn) => seg(nb++, a, ra, b, rb, dn);
+  const trunk = (a, ra, b, rb, dn) => { if (nt < P.maxTrunk) seg(P.maxSeg + P.maxRoot + nt++, a, ra, b, rb, dn); };   // drawn behind the island
   const pt = (p, size, rnd, kind, exp, pres, inner, idx) => {
     const o = idx * 12; cn[o] = p[0]; cn[o + 1] = p[1]; cn[o + 2] = p[2]; cn[o + 3] = size;
     cn[o + 4] = rnd[0]; cn[o + 5] = rnd[1]; cn[o + 6] = rnd[2]; cn[o + 7] = rnd[3];
@@ -2527,7 +2528,8 @@ function pineFrame(t, age, snow, yaw, pulse) {
   }
   // trunk: a root flare into the stone, then one piece per whorl; in the dream it breaks into floating drums
   const base = rotY(0, y0 - 0.03, 0);
-  limb(base, trunkR(0) * 1.7, [base[0], y0 + 0.05, base[2]], trunkR(0.03), 0);
+  trunk(base, trunkR(0) * 1.7, [base[0], y0 + 0.05, base[2]], trunkR(0.03), 0);
+  const backStart = ci;
   let prev = [base[0], y0 + 0.02, base[2]], prevH = 0, trPrev = sstep(0, 0.2, m), back = ci, front = P.maxPts - 1, ti = 0;
   // the broadleaf: finest twigs retract first, the trunk last; limbs fold upward toward the pine's habit as they go
   if (m < 0.999) {
@@ -2538,7 +2540,8 @@ function pineFrame(t, age, snow, yaw, pulse) {
       const s = n.parent < 0 ? [base[0], y0 + 0.01, base[2]] : E[n.parent];
       const dir = d => { const l = Math.hypot(d[0], d[1], d[2]), q = rotY(d[0] * (1 - f), d[1] * (1 - f) + l * f, d[2] * (1 - f)); return [q[0] * BS * v, q[1] * BS * v, q[2] * BS * v]; };
       const a = dir(n.d1), b = dir(n.d2), mid = [s[0] + a[0], s[1] + a[1], s[2] + a[2]], end = [mid[0] + b[0], mid[1] + b[1], mid[2] + b[2]];
-      if (v > 0.003) { limb(s, n.r * BS * v, mid, n.rm * BS * v, n.dn); limb(mid, n.rm * BS * v, end, n.re * BS * v, n.dn); }
+      const lb = n.parent < 0 ? trunk : limb;
+      if (v > 0.003) { lb(s, n.r * BS * v, mid, n.rm * BS * v, n.dn); lb(mid, n.rm * BS * v, end, n.re * BS * v, n.dn); }
       E[k] = end; V[k] = v;
     }
     for (const lf of B.leaves) {
@@ -2555,7 +2558,7 @@ function pineFrame(t, age, snow, yaw, pulse) {
     const w = P.whorls[i], tc = trunkAt(w), g = 1 - D * (0.25 + 0.35 * w.gap);
     // during the morph the pine's trunk thickens from the base upward and its whorls sprout bottom to top
     const tr = sstep(0.1 + 0.6 * w.h, 0.3 + 0.6 * w.h, m), ew = sstep(0.3 + 0.45 * w.h, 0.55 + 0.45 * w.h, m);
-    if (trPrev > 0.003) limb(prev, trunkR(prevH) * trPrev, [prev[0] + (tc[0] - prev[0]) * g, prev[1] + (tc[1] - prev[1]) * g, prev[2] + (tc[2] - prev[2]) * g], trunkR(w.h) * tr, 0);
+    if (trPrev > 0.003) trunk(prev, trunkR(prevH) * trPrev, [prev[0] + (tc[0] - prev[0]) * g, prev[1] + (tc[1] - prev[1]) * g, prev[2] + (tc[2] - prev[2]) * g], trunkR(w.h) * tr, 0);
     prev = tc; prevH = w.h; trPrev = tr;
     const live = w.leader ? 1 : sstep(-0.03, 0.05, w.h - prune), hc = Math.min(1, Math.max(0, (w.h - prune) / (1 - prune)));
     // crown outline: a young cone → the rounded, flat-topped crown of an old ponderosa
@@ -2604,10 +2607,11 @@ function pineFrame(t, age, snow, yaw, pulse) {
       }
     }
   }
-  TREE.nSeg = nb; TREE.nRoot = nr; TREE.nBack = back; TREE.nFront = front + 1; TREE.nPts = P.maxPts;   // slots between the two ranges are unused
+  TREE.nSeg = nb; TREE.nRoot = nr; TREE.nTrunk = nt; TREE.nStone = backStart; TREE.nBack = back; TREE.nFront = front + 1; TREE.nPts = P.maxPts;   // slots between the two ranges are unused
   gl.bindBuffer(gl.ARRAY_BUFFER, TREE.brBuf);
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, br, 0, nb * 10);
   gl.bufferSubData(gl.ARRAY_BUFFER, P.maxSeg * 40, br, P.maxSeg * 10, nr * 10);
+  gl.bufferSubData(gl.ARRAY_BUFFER, (P.maxSeg + P.maxRoot) * 40, br, (P.maxSeg + P.maxRoot) * 10, nt * 10);
   gl.bindBuffer(gl.ARRAY_BUFFER, TREE.canBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cn);
   return { H, y0, D, m };
 }
@@ -4052,7 +4056,7 @@ function drawTreeScene(now, dt, vis, lean) {
     gl.uniform1f(u.uPitch, pitch); gl.uniform1f(u.uDist, dist); gl.uniform1f(u.uFocal, focal); gl.uniform1f(u.uCamY, camY);
     gl.uniform1f(u.uWind, windEff); gl.uniform1f(u.uWindLean, windEff * wdir * 0.8); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uSwayT, SEA.swayT);
   };
-  // 2–3. the pine, painter's order (no depth buffer): roots, stone + tufts behind the trunk, trunk & limbs, tufts in front
+  // 2–3. the tree, painter's order (no depth buffer): roots, tufts behind the trunk, trunk, island, limbs, tufts in front
   const brown = sea.brown, leafCols = TREE_LEAF_COLS.map(c => mix3(c, [0.36, 0.22, 0.10], Math.max(0, brown - 0.5) * 0.9));
   const snowCol = mix3([0.85, 0.9, 1.0], L, 0.3);
   const uB = progBr.u, uC = progCan.u;
@@ -4070,7 +4074,11 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform1f(uC.uLeafPx, 0.026 * Math.max(0.7, S.treeLeaves) * Math.sqrt(pulse)); gl.uniform1f(uC.uResY, fboH); gl.uniform1f(uC.uMaxPoint, MAX_POINT);
   gl.uniform1f(uC.uFogAmt, sea.fog); gl.uniform3fv(uC.uLight, L); gl.uniform3fv(uC.uFogCol, sea.fogc);
   gl.uniform1f(uC.uDream, dream);
-  gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, 0, TREE.nBack);
+  gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, TREE.nStone, TREE.nBack - TREE.nStone);   // tufts & leaves behind the trunk
+  gl.useProgram(progBr.p);
+  gl.bindVertexArray(TREE.trunkVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, TREE.nTrunk);
+  gl.useProgram(progCan.p);
+  gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, 0, TREE.nStone);                      // the island sits over the trunk's base
   gl.useProgram(progBr.p);
   gl.bindVertexArray(TREE.brVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, TREE.nSeg);
   gl.useProgram(progCan.p);
