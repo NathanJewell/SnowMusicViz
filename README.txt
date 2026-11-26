@@ -12,6 +12,9 @@ THE NODE (several screens, one music source, a phone remote)
               analyses the music once and streams the result to every display, so every screen reacts to
               the same beats. It is also a full control panel, and runs the seasons-tree clock. It keeps
               working in a background tab while it is capturing audio.
+              🔊 System audio records whatever this computer is playing through the server (Linux: needs
+              parec or pw-record; the server says at start-up whether it found one). Without the server it
+              falls back to sharing a browser tab's audio.
   🖥 Display  http://<computer's IP>:8000/        any number of them, on any device on the same Wi-Fi.
               Each one renders one scene. Optional: …/#scene=leds&name=Porch starts it on a scene with a name.
   📱 Control  http://<computer's IP>:8000/#remote   phone / tablet (📱 Remote on a display shows a QR code).

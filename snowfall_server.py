@@ -18,6 +18,8 @@ The server keeps one settings set per scene, the source's analysis settings and 
 Pages talk to it over a WebSocket on /ws. Only Python's standard library is used. Stop with Ctrl+C.
 """
 import http.server, socketserver, json, queue, threading, socket, sys, os, base64, hashlib, struct, secrets
+import shutil, subprocess
+from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +47,56 @@ def lan_ips():
     except Exception:
         pass
     return sorted(i for i in ips if not i.startswith("127."))
+
+
+# ---------------------------------------------------------------- system audio loopback (Linux: PulseAudio / PipeWire)
+# Browsers can't capture system output on Linux (getDisplayMedia's systemAudio is Windows/ChromeOS
+# only), so the server records the default output's monitor and streams raw mono float32 PCM to
+# the source page at /audio/stream ("🔊 System audio"). Only one capture runs at a time.
+audio_proc = {"p": None}
+audio_lock = threading.Lock()
+
+
+def loopback_cmd(rate):
+    rate = str(max(8000, min(192000, rate)))
+    if shutil.which("parec"):          # PulseAudio, and PipeWire via pipewire-pulse
+        return ["parec", "--device=@DEFAULT_MONITOR@", "--format=float32le", "--channels=1",
+                "--rate=" + rate, "--latency-msec=10", "--raw"]
+    if shutil.which("pw-record"):      # plain PipeWire
+        return ["pw-record", "--format", "f32", "--rate", rate, "--channels", "1",
+                "--latency", "10ms", "-P", "{ stream.capture.sink = true }", "-"]
+    return None
+
+
+def loopback_info():
+    cmd = loopback_cmd(48000)
+    if not cmd:
+        return {"loopback": False}
+    name = "default output"
+    try:
+        sink = subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True, timeout=2).stdout.strip()
+        desc = subprocess.run(["pactl", "list", "sinks"], capture_output=True, text=True, timeout=2).stdout
+        cur = None
+        for line in desc.splitlines():
+            line = line.strip()
+            if line.startswith("Name:"):
+                cur = line[5:].strip()
+            elif line.startswith("Description:") and cur == sink:
+                name = line[12:].strip(); break
+    except Exception:
+        pass
+    return {"loopback": True, "tool": cmd[0], "device": name}
+
+
+def stop_loopback():
+    with audio_lock:
+        p, audio_proc["p"] = audio_proc["p"], None
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(1)
+        except Exception:
+            p.kill()
 
 
 # ---------------------------------------------------------------- persistence
@@ -304,11 +356,54 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/rc/info":
             return self._json({"relay": True, "ws": True, "port": PORT,
                                "lan": [f"http://{ip}:{PORT}/" for ip in lan_ips()], "local": f"http://localhost:{PORT}/"})
+        if path == "/audio/info":
+            return self._json(loopback_info())
+        if path == "/audio/stream":
+            return self._audio_stream()
         if path in ("/", ""):
             self.path = "/index.html"
         if os.path.basename(path).startswith("snowfall_state"):
             return self.send_error(404)
         return super().do_GET()
+
+    def _audio_stream(self):
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            rate = int(q.get("rate", ["48000"])[0])
+        except ValueError:
+            rate = 48000
+        cmd = loopback_cmd(rate)
+        if not cmd:
+            return self.send_error(501, "No parec / pw-record on this computer")
+        stop_loopback()                                   # a reload or second source takes over
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        with audio_lock:
+            audio_proc["p"] = p
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("X-Sample-Rate", str(rate))
+        self.end_headers()
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+        print(f"  🔊 system audio loopback started ({cmd[0]}, {rate} Hz)", flush=True)
+        try:
+            while True:
+                chunk = p.stdout.read(4096)               # ~21 ms at 48 kHz; returns early with what's there
+                if not chunk:
+                    break
+                self.wfile.write(chunk); self.wfile.flush()
+        except Exception:
+            pass                                          # page closed / stopped the stream
+        finally:
+            with audio_lock:
+                if audio_proc["p"] is p:
+                    audio_proc["p"] = None
+            if p.poll() is None:
+                p.terminate()
+            print("  🔊 system audio loopback stopped", flush=True)
+        self.close_connection = True
 
     def websocket(self):
         key = self.headers.get("Sec-WebSocket-Key")
@@ -400,11 +495,14 @@ if __name__ == "__main__":
     for ip in lan_ips():
         print(f"  Display (other devices, same Wi-Fi):           http://{ip}:{PORT}/    e.g. …/#scene=leds&name=Porch")
         print(f"  Control (phone / tablet):                      http://{ip}:{PORT}/#remote")
+    li = loopback_info()
+    print(f"  System audio loopback:                         " + (f"yes, {li['device']} via {li['tool']}" if li["loopback"] else "not available (needs parec or pw-record)"))
     if STATE["displays"]:
         print("\n  Known displays: " + ", ".join(f"{d.get('name')} ({d.get('scene')})" for d in STATE["displays"].values()))
     print("\n  If other devices can't connect, allow Python through the computer's firewall.  Ctrl+C to stop.\n")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
+        stop_loopback()
         _save_now()
         print("\n  stopped")
