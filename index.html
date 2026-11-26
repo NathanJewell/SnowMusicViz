@@ -2659,7 +2659,7 @@ const tlProgress = () => Math.min(1, Math.max(0, TL.t / tlPeriod()));
 const tlOwner = () => SOURCE || (!REMOTE && !sourceAlive());
 const tlMsg = () => ({ t: "tl", tt: TL.t, playing: TL.playing, dir: TL.dir });
 function tlSave() { try { localStorage.setItem("ceilingSnow.tl", JSON.stringify({ t: TL.t, playing: TL.playing, dir: TL.dir })); } catch (e) {} }
-function tlTemp() { try { return withView("tree", () => climateTemp(tlProgress())); } catch (e) { return null; } }
+function tlTemp() { try { return withView("tree", () => climateAt(tlProgress()).temp); } catch (e) { return null; } }
 function tlAdvance(dt) {
   if (REMOTE && !SOURCE) return;
   if (SOURCE ? !Object.keys(DISPS).some(id => DISPS[id].scene === "tree" && dispOnline(id)) : curScene() !== "tree") return;
@@ -2714,39 +2714,124 @@ function seasonAt(p) {
 }
 /* ---------- climate: a seeded, wandering temperature and storms; snowpack on the ground and on the mountains ---------- */
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function climateTemp(p) {                       // valley temperature (°C): falls over the period, with warm spells & cold snaps
+/* ---------- weather episodes: shorter-lived weather on top of the season arc ----------
+   Two seeded layers measured in REAL minutes, so a longer "Sun → winter over" period gets proportionally more of them:
+   regimes (3–14 min: warm spells / chinook thaws, dry high pressure, valley-fog inversions, cold snaps, storm cycles,
+   windstorms) and flickers (0.4–2.5 min: sun breaks, squalls, calms, gusts, lulls). Both are concentrated in the middle
+   half of the period, and fade out for short periods (the default 15 min is unchanged). Every display derives the same
+   list from the seed and period, so they agree without any extra messages. */
+const WX_TYPES = {
+  // dT: valley °C, inv: warm air aloft (0..1), pMul: precip ×, pAdd: squall precip, sun/cloud/fog/wind/leaf: added,
+  // calm: wind ×(1-calm), melt: sun / warmth melting snow in real time, scour: wind stripping the exposed ridges
+  warm:      { name: p => p < 0.3 ? "☀ Warm spell" : "☀ Chinook thaw", dT: 9, inv: 0.55, pMul: 0.12, sun: 0.55, cloud: -0.45, fog: -0.2, wind: 0.25, melt: 1 },
+  highP:     { name: () => "☀ Dry high pressure",  dT: 2, pMul: 0.03, sun: 0.6, cloud: -0.6, fog: -0.25, calm: 0.35, melt: 0.35 },
+  inversion: { name: () => "🌫 Valley fog, sun on the ridges", dT: -3, inv: 1, pMul: 0.05, sun: 0.3, cloud: -0.5, fog: 0.45, calm: 0.6, melt: 0.6 },
+  cold:      { name: () => "🥶 Cold snap",          dT: -8, pMul: 0.35, sun: 0.3, cloud: -0.3, fog: -0.1, wind: 0.15 },
+  storm:     { name: p => p < 0.3 ? "🌧 Storm cycle" : "🌨 Storm cycle", dT: 1.5, pMul: 1.5, pAdd: 0.3, sun: -0.5, cloud: 0.4, fog: 0.25, wind: 0.4 },
+  windstorm: { name: () => "💨 Windstorm",          pMul: 0.6, cloud: 0.1, wind: 0.8, leaf: 0.6, scour: 1 },
+  sunBreak:  { name: () => "🌤 Sun break",          pMul: 0.25, sun: 0.55, cloud: -0.45, fog: -0.15, melt: 0.4 },
+  squall:    { name: p => p < 0.3 ? "🌧 Squall" : "🌨 Snow squall", pMul: 1.3, pAdd: 0.5, sun: -0.4, fog: 0.2, wind: 0.5 },
+  calm:      { name: () => "🍃 Calm",               calm: 0.75, fog: 0.08 },
+  gust:      { name: () => "💨 Gusts",              wind: 0.6, leaf: 0.5, scour: 0.35 },
+  lull:      { name: () => "⛅ Lull",               pMul: 0.08, cloud: -0.12 },
+};
+// how likely each type is at progress p (season-appropriate: thaws need snow, cold snaps and inversions are winter weather)
+function wxWeights(p, fast) {
+  const autumn = 1 - sstep(0.22, 0.34, p), winter = sstep(0.28, 0.4, p), wet = sstep(0.1, 0.22, p);
+  return fast
+    ? { sunBreak: 1.0, squall: 0.3 + 0.7 * wet, calm: 0.6, gust: 0.5 + 0.6 * autumn, lull: 0.4 + 0.6 * wet }
+    : { warm: 0.5 + 0.9 * winter, highP: 0.9, inversion: 0.1 + 0.9 * winter, cold: 0.1 + 0.9 * winter, storm: 0.3 + 0.8 * wet, windstorm: 0.4 + 0.5 * autumn };
+}
+const wxWindow = p => 0.1 + 0.9 * sstep(0.14, 0.26, p) * (1 - sstep(0.72, 0.84, p));   // full through the middle half
+const WX = { key: null, list: [], maxD: 0 };
+function wxEpisodes() {
+  const periodMin = tlPeriod() / 60, seed = (tlCfg("treeSeed") | 0), key = periodMin + ":" + seed;
+  if (WX.key === key) return WX;
+  let st = (Math.imul(seed, 2654435761) + 0x9e3779b9 + Math.round(periodMin * 7)) >>> 0;
+  const rnd = () => { st = (st + 0x6d2b79f5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const g = sstep(18, 45, periodMin), list = [];
+  if (g > 0) for (const L of [{ fast: false, gap: [2, 9], dur: [3, 14] }, { fast: true, gap: [0.8, 4], dur: [0.4, 2.5] }]) {
+    let t = L.gap[0] * rnd() * 2;
+    while (t < periodMin) {
+      const p = t / periodMin, w = wxWindow(p);
+      const dur = Math.min(L.dur[0] + (L.dur[1] - L.dur[0]) * rnd() * (L.fast ? 1 : 0.4 + 0.6 * w), periodMin - t);
+      const ws = wxWeights(p, L.fast); let tot = 0; for (const k in ws) tot += ws[k];
+      let r = rnd() * tot, type = null; for (const k in ws) { type = k; if ((r -= ws[k]) <= 0) break; }
+      const amp = g * w * (0.7 + 0.4 * rnd());
+      if (amp > 0.08 && dur > 0.2) list.push({ s: p, d: dur / periodMin, type, amp, r: Math.min(0.3, Math.max(0.12, 0.6 / dur)) });
+      t += dur + (L.gap[0] + (L.gap[1] - L.gap[0]) * rnd()) / (0.1 + 0.9 * w);   // quieter, much sparser at the ends
+    }
+  }
+  list.sort((a, b) => a.s - b.s);
+  WX.key = key; WX.list = list; WX.maxD = list.reduce((m, e) => Math.max(m, e.d), 0);
+  return WX;
+}
+// the summed effect of every episode active at progress p
+function wxAt(p) {
+  const o = { dT: 0, inv: 0, pMul: 1, pAdd: 0, sun: 0, cloud: 0, fog: 0, wind: 0, calm: 0, leaf: 0, melt: 0, scour: 0, top: null, topV: 0 };
+  const W = wxEpisodes(), L = W.list;
+  let lo = 0, hi = L.length;                                  // first episode starting after p
+  while (lo < hi) { const m = (lo + hi) >> 1; if (L[m].s <= p) lo = m + 1; else hi = m; }
+  for (let i = lo - 1; i >= 0 && L[i].s >= p - W.maxD; i--) {
+    const e = L[i]; if (p > e.s + e.d) continue;
+    const x = (p - e.s) / e.d, env = sstep(0, e.r, x) * (1 - sstep(1 - e.r, 1, x)), a = env * e.amp, T = WX_TYPES[e.type];
+    if (a <= 0) continue;
+    o.dT += (T.dT || 0) * a; o.inv = Math.max(o.inv, (T.inv || 0) * a);
+    if (T.pMul != null) o.pMul *= 1 + (T.pMul - 1) * a;
+    o.pAdd += (T.pAdd || 0) * a;
+    for (const k of ["sun", "cloud", "fog", "wind", "leaf", "melt", "scour"]) o[k] += (T[k] || 0) * a;
+    o.calm = Math.max(o.calm, (T.calm || 0) * a);
+    if (a > o.topV) { o.topV = a; o.top = e.type; }
+  }
+  return o;
+}
+function wxName(p) { try { const w = wxAt(p); return w.top && w.topV > 0.3 ? WX_TYPES[w.top].name(p) : ""; } catch (e) { return ""; } }
+
+function climateBaseTemp(p) {                   // valley temperature (°C): falls over the period, with warm spells & cold snaps
   const sd = (S.treeSeed | 0) * 1.37;
   const base = 13 - 12 * Math.min(1, p / 0.3) - 13 * Math.pow(Math.max(0, (p - 0.3) / 0.7), 0.8);
   const v = 3.2 * Math.sin(6.283 * (p * 4.3 + 0.17 * sd)) + 2.0 * Math.sin(6.283 * (p * 9.7 + 0.41 * sd)) + 1.1 * Math.sin(6.283 * (p * 23.1 + 0.7 * sd));
   return base + v * (0.85 - 0.35 * p);
 }
-function climatePrecip(p) {                     // 0..1: storms come and go on top of the season's wetness
-  const sd = (S.treeSeed | 0) * 0.91;
+function climateTemp(p, wx) { return climateBaseTemp(p) + (wx || wxAt(p)).dT; }
+function climatePrecip(p, wx) {                 // 0..1: storms come and go on top of the season's wetness
+  const sd = (S.treeSeed | 0) * 0.91, w = wx || wxAt(p), sp = seasonAt(p).precip;
   const storm = 0.5 + 0.5 * Math.sin(6.283 * (p * 7.1 + 0.3 * sd)) * Math.sin(6.283 * (p * 2.3 + 0.6 * sd) + 1.0);
-  return Math.min(1, seasonAt(p).precip * (0.3 + 1.0 * storm));
+  return Math.min(1, Math.max(0, sp * (0.3 + 1.0 * storm) * w.pMul + w.pAdd * Math.min(1, 0.2 + 2 * sp)));
 }
 const LAPSE = 12;                               // °C colder at the summits than in the valley
+// band temperature: an inversion (warm air aloft) flattens the lapse rate and warms the ridges above the cold valley
+const bandTemp = (T, e, inv) => T - LAPSE * e * (1 - 0.8 * inv) + 5 * inv * e;
 const CLIM = { key: null, val: null };
 function climateAt(p) {
-  const key = Math.round(p * 4000) + ":" + (S.treeSeed | 0);
+  const periodMin = tlPeriod() / 60;
+  const key = Math.round(p * 4000) + ":" + (S.treeSeed | 0) + ":" + periodMin;
   if (CLIM.key === key) return CLIM.val;
-  // integrate the snowpack from the start of the period, so scrubbing always shows the same state
-  const N = Math.max(1, Math.ceil(p * 300)), dp = p / N;
+  // integrate the snowpack from the start of the period, so scrubbing always shows the same state;
+  // long periods take finer steps (~15 s of real time) so short episodes still register
+  const N = Math.max(1, Math.ceil(p * Math.max(300, periodMin * 4))), dp = p / N, dMin = dp * periodMin;
   const bands = [0, 0, 0.05, 0.3, 0.6, 0.9];     // six elevation bands; the summits start with old snow & glaciers
   let ground = 0;
   for (let i = 0; i <= N; i++) {
-    const q = i * dp, T = climateTemp(q), P = climatePrecip(q);
+    const q = i * dp, wx = wxAt(q), T = climateTemp(q, wx), P = climatePrecip(q, wx);
+    const sunK = Math.min(1, wx.melt) * (1 - P);         // episode sun / warmth melts in real time, so a thaw shows whatever the period
     for (let b = 0; b < 6; b++) {
-      const e = b / 5, Tb = T - LAPSE * e, sf = sstep(1.5, -0.5, Tb);
-      bands[b] = Math.min(1.6, Math.max(0, bands[b] + P * sf * (1 + 0.6 * e) * dp * 14 - Math.max(0, Tb) * dp * (1.4 + 2 * P * (1 - sf))));
+      const e = b / 5, Tb = bandTemp(T, e, wx.inv), sf = sstep(1.5, -0.5, Tb);
+      const epMelt = sunK * Math.max(0, Tb + 3) * dMin * 0.05 * (1 - 0.45 * e);   // glaciers at the summits hold on longer
+      const scour = Math.min(1.5, wx.scour) * e * e * dMin * 0.09;              // wind strips the exposed ridges
+      bands[b] = Math.min(1.6, Math.max(0, bands[b] + P * sf * (1 + 0.6 * e) * dp * 14 - Math.max(0, Tb) * dp * (1.4 + 2 * P * (1 - sf)) - epMelt - scour));
     }
     const sf = sstep(1.5, -0.5, T);
-    ground = Math.min(1.6, Math.max(0, ground + P * sf * dp * 12 - Math.max(0, T) * dp * (2 + 3 * P * (1 - sf))));
+    ground = Math.min(1.6, Math.max(0, ground + P * sf * dp * 12 - Math.max(0, T) * dp * (2 + 3 * P * (1 - sf)) - sunK * Math.max(0, T + 1.5) * dMin * 0.04));
   }
-  const T = climateTemp(p), P = climatePrecip(p), sf = sstep(1.5, -0.5, T);
-  return CLIM.key = key, CLIM.val = { temp: T, precip: P, snowFrac: sf, bands, ground };
+  const wx = wxAt(p), T = climateTemp(p, wx), P = climatePrecip(p, wx), sf = sstep(1.5, -0.5, T);
+  return CLIM.key = key, CLIM.val = { temp: T, precip: P, snowFrac: sf, bands, ground, wx };
 }
-function seasonName(p) { let best = SEASONS[0]; for (const k of SEASONS) if (Math.abs(k.at - p) < Math.abs(best.at - p)) best = k; return best.name; }
+function seasonName(p) {
+  let best = SEASONS[0]; for (const k of SEASONS) if (Math.abs(k.at - p) < Math.abs(best.at - p)) best = k;
+  let wn = ""; try { wn = withView("tree", () => wxName(p)); } catch (e) {}
+  return best.name + (wn ? "  ·  " + wn : "");
+}
 // the shown season eases toward the timeline's target, so jumps (scrubbing, looping) dissolve slowly instead of snapping
 const SEA = { cur: null, swayT: 0, yaw: 0.4, drift: 0 };
 function seasonStep(dt) {
@@ -2756,7 +2841,15 @@ function seasonStep(dt) {
   // weather and snow cover come from the climate model, not straight from the keyframes
   tgt.rain = cl.precip * (1 - cl.snowFrac); tgt.snow = cl.precip * cl.snowFrac;
   tgt.cover = Math.min(1, cl.ground); tgt.bands = cl.bands.slice(); tgt.temp = cl.temp;
-  tgt.cloud = Math.min(1, tgt.cloud * 0.6 + cl.precip * 0.7) * (1 - 0.5 * sstep(0.6, 1, pr));   // skies open up for the aurora at the end tgt.fog = Math.min(1, tgt.fog + cl.precip * 0.15);
+  tgt.cloud = Math.min(1, tgt.cloud * 0.6 + cl.precip * 0.7) * (1 - 0.5 * sstep(0.6, 1, pr));   // skies open up for the aurora at the end
+  tgt.fog = Math.min(1, tgt.fog + cl.precip * 0.15);
+  // weather episodes: sun breaks, fog banks, calms, gusts and windstorms on top of the season
+  const wx = cl.wx, leafy = Math.min(1, tgt.foliage * 3 + tgt.leafFall * 2);
+  tgt.sun = Math.min(1.1, Math.max(0, tgt.sun + wx.sun * (1 - 0.6 * cl.precip)));
+  tgt.cloud = Math.min(1, Math.max(0, tgt.cloud + wx.cloud));
+  tgt.fog = Math.min(1, Math.max(0, tgt.fog + wx.fog));
+  tgt.wind = Math.min(1.6, Math.max(0, tgt.wind * (1 - wx.calm) + wx.wind));
+  tgt.leafFall = Math.min(1.2, tgt.leafFall + wx.leaf * leafy);
   if (!SEA.cur) { SEA.cur = tgt; return tgt; }
   const k = 1 - Math.exp(-dt / 2.5), c = SEA.cur;
   for (const key in tgt) if (typeof tgt[key] === "number") c[key] += (tgt[key] - c[key]) * k; else c[key] = c[key].map((v, j) => v + (tgt[key][j] - v) * k);
