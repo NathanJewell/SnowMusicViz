@@ -2372,14 +2372,14 @@ void main() {
     float snow = smoothstep(drift + aa * 2.0, drift - aa * 2.0, above) * step(0.0005, uSill);
     vec3 sc = mix(uOut * 1.15, vec3(1.0), 0.35) * (0.85 + 0.15 * vn(p * 60.0)) + step(0.985, h21(floor(p * 400.0))) * 0.4;
     // frost: feathery crystals growing in from the edges of each pane as it gets colder
-    float de = min(d, above), reach = uFrost * 0.16;
+    float de = min(d, above), reach = uFrost * 0.05;   // a thin rim hugging the pane edges
     float n1 = vn(p * 35.0), n2 = vn(p * 110.0);
     float feather = abs(sin((p.x + p.y) * 90.0 + n1 * 12.0)) * abs(sin((p.x - p.y) * 70.0 + n2 * 9.0));
     float fr = n1 * 0.6 + n2 * 0.4;
-    float frost = smoothstep(reach, reach * 0.15, de + (n1 - 0.5) * reach * 0.9) * (0.3 + 0.7 * feather) * uFrost;
-    vec3 fc = vec3(0.88, 0.93, 1.0) * (0.6 + 0.4 * n2);
+    float frost = smoothstep(reach, reach * 0.2, de + (n1 - 0.5) * reach * 0.6) * (0.2 + 0.8 * feather) * uFrost;
+    vec3 fc = vec3(0.97) * (0.9 + 0.1 * n2);              // neutral white, no tint
     vec3 irid = 0.5 + 0.5 * cos(6.283 * (fr * 1.5 + uTime * 0.03 + vec3(0.0, 0.33, 0.67)));
-    fc = mix(fc, irid * 1.1, uTrip * 0.35);
+    fc = mix(fc, irid * 1.1, uTrip * 0.05);
     // raindrops beading and sliding on the glass
     vec2 g = p * vec2(7.0, 4.0); vec2 id = floor(g); float hsh = h21(id);
     vec2 f = fract(g) - 0.5; f.y += fract(uTime * (0.04 + 0.1 * hsh) + hsh) * 0.8 - 0.4;
@@ -2387,9 +2387,9 @@ void main() {
     float hl = smoothstep(0.05, 0.0, length(f - vec2(-0.03, 0.04))) * drop;
     // a faint reflection of the warm room and a little condensation
     vec3 refl = uRoom * (0.035 + 0.03 * smoothstep(0.3, -1.0, p.y)) * (1.0 - frost);
-    float fogA = 0.03 + 0.07 * uFrost;
+    float fogA = 0.006 + 0.012 * uFrost;
     // stack the glass layers (premultiplied "over"): condensation, drops, frost, snow
-    vec4 L = vec4(vec3(0.8, 0.85, 0.9) * fogA, fogA);
+    vec4 L = vec4(vec3(0.92) * fogA, fogA);
     // years of cabin grime on the glass: a smoky film (heavier up high, where woodsmoke rises), dust
     // banked into the pane edges and corners, greasy hand smudges, dried drip streaks running down from
     // the top of each pane, fly specks
@@ -2408,8 +2408,8 @@ void main() {
     float gA = clamp(haze + edgeDirt * 0.4 + smudge * 0.14 + streak * 0.18 + speck * 0.55, 0.0, 0.8);
     vec3 gc = vec3(0.19, 0.16, 0.11) + uOut * (0.08 + 0.18 * smudge + 0.1 * streak);   // smudges scatter the daylight
     L = vec4(gc * gA, gA) + L * (1.0 - gA);
-    float dA = drop * 0.35;  L = vec4((uOut * 0.6 + 0.3) * dA, dA) + L * (1.0 - dA);
-    float fA = frost * 0.6; L = vec4(fc * fA, fA) + L * (1.0 - fA);
+    float dA = drop * 0.25;  L = vec4((vec3(0.55) + uOut * 0.15) * dA, dA) + L * (1.0 - dA);
+    float fA = frost * 0.3; L = vec4(fc * fA, fA) + L * (1.0 - fA);
     L = vec4(sc * snow, snow) + L * (1.0 - snow);
     L.rgb += refl + hl * 0.6;
     col += L.rgb * glass; a += L.a * glass;
