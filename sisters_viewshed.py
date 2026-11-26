@@ -45,8 +45,18 @@ def args():
     a.add_argument("--lon", type=float, default=-121.2817, help="observer longitude")
     a.add_argument("--eye", type=float, default=2.0, help="eye height above the ground, m")
     a.add_argument("--az", type=float, default=281.0, help="azimuth at the centre of the screen, degrees")
+    a.add_argument("--projection", choices=("flat", "panorama"), default="flat",
+                   help="flat: parallel (orthographic) rays, so every mountain keeps its true width whatever its "
+                        "distance; panorama: a perspective view from the observer")
+    a.add_argument("--km-per-unit", type=float, default=5.0,
+                   help="flat: km across the view per screen-height unit (smaller = wider mountains)")
+    a.add_argument("--center-km", type=float, default=0.35,
+                   help="flat: sideways offset of the screen centre from the observer, km (+ = right)")
+    a.add_argument("--look-down-deg", type=float, default=0.0,
+                   help="flat: tilt the parallel rays down by this much, as if seen from higher up "
+                        "(atan(extra height / distance), e.g. 1.43 ≈ 1000 m higher looking at peaks 40 km away)")
     a.add_argument("--deg-per-unit", type=float, default=10.5,
-                   help="degrees of azimuth per screen-height unit (smaller = more zoomed in)")
+                   help="panorama: degrees of azimuth per screen-height unit (smaller = more zoomed in)")
     a.add_argument("--summit-y", type=float, default=0.215,
                    help="screen height (above the scene horizon) for the highest visible summit; "
                         "sets the vertical exaggeration")
@@ -156,10 +166,18 @@ def laplacian(a, mpp):
 def main():
     A = args()
     W, H = A.width, A.height
-    half_az = A.x_range * A.deg_per_unit + 1
+    flat = A.projection == "flat"
+    xs = (np.arange(W) + 0.5) / W * 2 * A.x_range - A.x_range          # screen x of each column
+    if flat:   # parallel rays along A.az, each starting beside the observer
+        side = (A.center_km + xs * A.km_per_unit) * 1000                 # metres to the right of the observer
+        olat, olon = dest(A.lat, A.lon, A.az + 90, side)
+        azs = np.full(W, A.az)
+    else:      # a fan of rays from the observer
+        olat, olon = np.full(W, A.lat), np.full(W, A.lon)
+        azs = A.az + xs * A.deg_per_unit
     # bounding box of every ray (plus room for the shadow rays)
-    corners = [dest(A.lat, A.lon, A.az + s * half_az, A.max_km * 1000) for s in (-1, 0, 1)]
-    lats = [A.lat] + [c[0] for c in corners]; lons = [A.lon] + [c[1] for c in corners]
+    ends = [dest(olat[c], olon[c], azs[c], A.max_km * 1000) for c in (0, W // 2, W - 1)]
+    lats = [A.lat, olat[0], olat[-1]] + [e[0] for e in ends]; lons = [A.lon, olon[0], olon[-1]] + [e[1] for e in ends]
     pad = A.shadow_km / 80 + 0.02
     dem = DEM(min(lats) - pad, max(lats) + pad, min(lons) - pad, max(lons) + pad, A.zoom)
     hs = blur(dem.h, A.smooth)                     # smooth forms for the toon light bands
@@ -188,23 +206,28 @@ def main():
     # rays: one per column, sampled every ~half a DEM pixel
     step = max(5.0, dem.mpp * 0.5)
     d = np.arange(300.0, A.max_km * 1000, step)
-    xs = (np.arange(W) + 0.5) / W * 2 * A.x_range - A.x_range          # screen x of each column
-    azs = A.az + xs * A.deg_per_unit
     drop = d ** 2 / (2 * R_EARTH) * (1 - A.refraction)
     ang = np.empty((W, d.size), np.float32)
+    cos_p, sin_p = math.cos(math.radians(A.look_down_deg)), math.sin(math.radians(A.look_down_deg))
     for c in range(W):
-        la, lo = dest(A.lat, A.lon, azs[c], d)
-        ang[c] = np.arctan2(dem.sample(dem.h, la, lo) - eye - drop, d)
-    cmax = np.maximum.accumulate(ang, axis=1)                # horizon angle when looking past distance d
+        la, lo = dest(olat[c], olon[c], azs[c], d)
+        z = dem.sample(dem.h, la, lo) - drop                 # height, dropped by the earth's curve
+        # flat: height along the screen's up axis, tilted down by look-down (m); panorama: view angle (rad)
+        ang[c] = z * cos_p + d * sin_p if flat else np.arctan2(z - eye, d)
+    cmax = np.maximum.accumulate(ang, axis=1)                # skyline height/angle when looking past distance d
 
-    # vertical mapping: a ray at angle θ lands at screen y = (θ - θ0)·k above the scene horizon
+    # vertical mapping: a ray at height/angle θ lands at screen y = (θ - θ0)·k above the scene horizon
     i_base = np.searchsorted(d, A.base_km * 1000)
     theta0 = float(np.median(cmax[:, i_base]))                # the near forest edge ≈ scene horizon
     top = float(cmax[:, -1].max())
     k = A.summit_y / (top - theta0)
-    print(f"θ0 {math.degrees(theta0):.3f}°, summit {math.degrees(top):.3f}°  →  {k * math.pi / 180:.4f} units/deg "
-          f"vertical vs {1 / A.deg_per_unit:.4f} horizontal (×{k * math.pi / 180 * A.deg_per_unit:.2f})",
-          file=sys.stderr)
+    vex = k * A.km_per_unit * 1000 if flat else k * math.pi / 180 * A.deg_per_unit
+    if flat:
+        print(f"flat: horizon {theta0:.0f} m, summit {top:.0f} m, {A.km_per_unit} km/unit  →  vertical ×{vex:.2f}",
+              file=sys.stderr)
+    else:
+        print(f"θ0 {math.degrees(theta0):.3f}°, summit {math.degrees(top):.3f}°  →  {k * math.pi / 180:.4f} units/deg "
+              f"vertical vs {1 / A.deg_per_unit:.4f} horizontal (×{vex:.2f})", file=sys.stderr)
 
     ys = A.y_lo + (np.arange(H) + 0.5) / H * (A.y_hi - A.y_lo)       # row 0 = bottom
     thetas = theta0 + ys / k
@@ -219,7 +242,7 @@ def main():
         a1 = ang[c, ii]; a0 = ang[c, np.maximum(ii - 1, 0)]  # refine between samples so contours are smooth
         f = np.clip((thetas - a0) / np.maximum(a1 - a0, 1e-9), 0, 1)
         dd = d[ii] - step * (1 - f)
-        la, lo = dest(A.lat, A.lon, azs[c], dd)
+        la, lo = dest(olat[c], olon[c], azs[c], dd)
         depth[:, c] = np.where(hit, dd, 0); cover[:, c] = hit
         elev[:, c] = dem.sample(hs, la, lo)
         gxs = dem.sample(gx, la, lo); gys = -dem.sample(gy, la, lo)    # east, north gradients
@@ -270,16 +293,24 @@ def main():
 
     # where the summits land (for checking against a photo)
     marks = {}
+    t0 = math.radians(A.az)
     for name, (la, lo) in PEAKS.items():
         b = bearing(A.lat, A.lon, la, lo)
-        x = ((b - A.az + 180) % 360 - 180) / A.deg_per_unit
+        if flat:   # sideways distance from the observer's line of sight, along the screen's right axis
+            east = math.radians(lo - A.lon) * R_EARTH * math.cos(math.radians(A.lat))
+            north = math.radians(la - A.lat) * R_EARTH
+            x = ((east * math.cos(t0) - north * math.sin(t0)) / 1000 - A.center_km) / A.km_per_unit
+        else:
+            x = ((b - A.az + 180) % 360 - 180) / A.deg_per_unit
         if abs(x) < A.x_range:
             c = int((x + A.x_range) / (2 * A.x_range) * W)
             col = np.nonzero(cover[:, c])[0]
             marks[name] = (round(x, 3), round(float(ys[col.max()]), 3) if col.size else None)
             print(f"  {name:14s} bearing {b:6.2f}°  screen x {x:+.3f}  skyline y {marks[name][1]}", file=sys.stderr)
 
-    meta = dict(lat=A.lat, lon=A.lon, az=A.az, degPerUnit=A.deg_per_unit, vex=round(k * math.pi / 180 * A.deg_per_unit, 3),
+    meta = dict(lat=A.lat, lon=A.lon, az=A.az, projection=A.projection,
+                **(dict(kmPerUnit=A.km_per_unit, centerKm=A.center_km, lookDownDeg=A.look_down_deg) if flat else dict(degPerUnit=A.deg_per_unit)),
+                vex=round(vex, 3),
                 xRange=A.x_range, yLo=A.y_lo, yHi=A.y_hi, eLo=900, eHi=3300, dLogMax=round(math.log(1000), 5), w=W, h=H,
                 light=[round(float(v), 4) for v in Lv], peaks=marks)
     js = ("const SISTERS_DEM = " + json.dumps(meta, separators=(",", ":"))[:-1]
