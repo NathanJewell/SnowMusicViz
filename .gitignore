@@ -1,3 +1,7 @@
 dem_cache/
+__pycache__/
 *.bak-sisters
 *.bak-window
+snowfall_state.json
+snowfall_state.json.tmp
+latency_log.jsonl

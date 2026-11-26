@@ -2,20 +2,35 @@ CEILING SNOWFALL / YULE LOG
 
 Just the visuals:  double-click index.html (Chrome or Edge).
 
-Phone remote:
-  1. Keep index.html and snowfall_server.py in the same folder.
-  2. In a terminal, in that folder:  python3 snowfall_server.py   (on Windows: py snowfall_server.py)
-  3. On the laptop, open  http://localhost:8000  (use this address. The mic only works on localhost).
-  4. Click 📱 Remote and scan the QR code with your phone (same Wi-Fi).
-     If the phone can't connect, allow Python through the laptop's firewall.
+THE NODE (several screens, one music source, a phone remote)
+  Keep index.html and snowfall_server.py in the same folder and run, in that folder:
+      python3 snowfall_server.py        (on Windows: py snowfall_server.py)
+  It prints the addresses to open. Three kinds of page, all from the same index.html:
 
-System audio (🔊 System audio button):
-  With snowfall_server.py running and the page opened from http://localhost:8000, the button listens
-  to everything this computer is playing (Spotify, YouTube, any app). The server records the default
-  output's monitor with parec (PulseAudio/PipeWire) or pw-record and streams it to the page; nothing
-  is played back, so there's no echo. It follows whatever output is set as default.
-  Without the server (double-clicked index.html, or no parec/pw-record) it falls back to the browser's
-  share dialog: pick a tab and tick "Share tab audio" (whole-system audio there is Windows/ChromeOS only).
+  🎤 Source   http://localhost:8000/#source      on the computer running the server (the mic only works
+              on localhost). Pick Mic / Line-in (or Tab / System audio, a file, or the test beat). This tab
+              analyses the music once and streams the result to every display, so every screen reacts to
+              the same beats. It is also a full control panel, and runs the seasons-tree clock. It keeps
+              working in a background tab while it is capturing audio.
+  🖥 Display  http://<computer's IP>:8000/        any number of them, on any device on the same Wi-Fi.
+              Each one renders one scene. Optional: …/#scene=leds&name=Porch starts it on a scene with a name.
+  📱 Control  http://<computer's IP>:8000/#remote   phone / tablet (📱 Remote on a display shows a QR code).
+
+  The control panel (and the source tab) has:
+    • Displays: every screen that has connected, online or not. Per display: which scene it shows, rename,
+      🔦 flash its name on its screen, ▤ show/hide its panel, ⛶ fullscreen, ⚙ its own projector settings
+      (mirroring, edge fade, render scale), ✕ forget an offline one, ✎ edit the scene it shows.
+    • Scene tabs: each scene has its OWN settings (look, motion, effect routing, presets…). Pick a tab to
+      edit that scene; the green number is how many displays show it. Every display showing that scene
+      follows the edits live, while the other scenes keep running with theirs.
+    • "Edits also go to": switch on other scenes and whatever you change on this tab is copied to them too.
+    • Audio analysis / custom bands are shared settings used by the source.
+  Everything (scene settings, analysis settings, the display list) is kept by the server in
+  snowfall_state.json, so it survives restarts and is the same on every device.
+  If other devices can't connect, allow Python through the computer's firewall.
+  Without a source tab a display can still use its own mic (it then feeds the others), or auto-pulse.
+
+Second window on the same computer without the server: 📱 Remote → "Open control window".
 
 Motion (side panel):
   The field no longer rotates. Wind comes in gusts that sweep across the screen in the wind
@@ -25,12 +40,19 @@ Motion (side panel):
   "Density surge" (formerly spawn burst) makes a patch of the field denser instead of firing a burst
   of new particles; size / lifetime / spread are under "Density surges".
 
-Second window on the laptop: 📱 Remote → "Open control window" (works without the server).
+💡 LED strip scene:
+  Renders 1–1024 WS2812B pixels as a strip, a vertical strip, a ring or a serpentine matrix, each LED
+  drawn as a 5050 package with a diffuse glow. By default it is PAIRED with the ❄ Snowfall settings: its
+  colours, hue shifts, motion mode (fall / ceiling / vortex), speed, wind, twinkle, shockwaves, flashes,
+  bursts and audio routing all come from the snow, so a strip next to the snowfall moves with it.
+  Patterns: snow drift (flakes travel the strip the way they move in the snow's mode), sparkle (glints on
+  the hits), level meter (a spectrum on a matrix), glow (a breathing colour wash).
+  Choose "Own settings" under "Pairs with" to give the strip its own colours, motion and routing.
 
 Saving setups:
-  Presets → Saved → "📁 Save to file…" writes the current settings to a named .json file
+  Presets → Saved → "📁 Save to file…" writes the current scene's settings to a named .json file
   (Chrome/Edge let you pick the folder; other browsers put it in Downloads).
-  "📂 Open file…" loads one back and also adds it to the quick list (Shift+1–9).
+  "📂 Open file…" loads one back (onto the scene it was saved from) and adds it to the quick list (Shift+1–9).
 
 Seasons tree (🌳):
   A floating, abstract ponderosa pine (on a drifting island of basalt and cinder) in front of the Three
@@ -46,3 +68,4 @@ Seasons tree (🌳):
   flattens into an old-growth crown, bows under snow, then breaks into slowly counter-rotating floating
   tiers and trunk drums in the dreamlike end. "Tree shape" picks the seed; "Canopy fullness" thins it. A wandering temperature decides rain vs snow and builds or melts the snow on
   the ground, the branches and the mountains (about 12 °C colder at the summits).
+  With a source tab open, every display showing the tree follows the same clock.

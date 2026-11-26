@@ -64,7 +64,8 @@
   body.remote canvas#gl, body.remote #fps { display:none; }
   body.remote #panel { position:static; width:auto; max-width:560px; margin:0 auto; max-height:none; border-radius:0; border-width:0 0 1px; backdrop-filter:none; padding:10px 14px 40px; }
   body.remote #panel.hidden { opacity:1; pointer-events:auto; transform:none; }
-  body.remote .only-display, body:not(.remote) .only-remote { display:none !important; }
+  body.remote .only-display, body:not(.remote) .only-remote, body:not(.source) .only-source,
+  body.remote:not(.source) .only-audio, body.remote [data-bucket=disp] { display:none !important; }
   body.remote input[type=range] { height:28px; }
   body.remote button, body.remote select { padding:8px 10px; }
   body.remote .solo { height:28px; }
@@ -83,11 +84,37 @@
   .sceneBtns button.on[data-scene=leaves] { background:#5a3208; border-color:#e89a3a; }
   .sceneBtns button.on[data-scene=rain] { background:#1c3450; border-color:#7fb2ff; }
   .sceneBtns button.on[data-scene=tree] { background:#3a2c4a; border-color:#d6b0ff; }
+  .sceneBtns button.on[data-scene=leds] { background:#123a3a; border-color:#5ff0d8; }
+  .sceneBtns .cnt { display:inline-block; min-width:15px; margin-left:4px; padding:0 4px; border-radius:8px; background:#2f8f5a; color:#fff; font-size:10px; line-height:15px; }
+  .sceneBtns .cnt:empty { display:none; }
   body:not([data-scene=snow]) .only-snow, body:not([data-scene=fire]) .only-fire, body:not([data-scene=leaves]) .only-leaves,
-  body:not([data-scene=rain]) .only-rain, body:not([data-scene=tree]) .only-tree,
+  body:not([data-scene=rain]) .only-rain, body:not([data-scene=tree]) .only-tree, body:not([data-scene=leds]) .only-leds,
   body[data-scene=snow] [data-scenes]:not([data-scenes~=snow]), body[data-scene=fire] [data-scenes]:not([data-scenes~=fire]),
   body[data-scene=leaves] [data-scenes]:not([data-scenes~=leaves]), body[data-scene=rain] [data-scenes]:not([data-scenes~=rain]),
-  body[data-scene=tree] [data-scenes]:not([data-scenes~=tree]) { display:none !important; }
+  body[data-scene=tree] [data-scenes]:not([data-scenes~=tree]), body[data-scene=leds] [data-scenes]:not([data-scenes~=leds]),
+  body[data-scene=leds].led-paired .led-self, body:not(.led-paired) .only-paired, body:not([data-scene=leds]) .only-paired { display:none !important; }
+  /* control panel: the displays on the network, and which scene configs an edit goes to */
+  #dispList { display:flex; flex-direction:column; gap:6px; margin:4px 0 2px; }
+  .dcard { border:1px solid var(--line); border-radius:8px; padding:6px 7px; background:rgba(20,28,48,.6); }
+  .dcard.off { opacity:.55; }
+  .dtop { display:flex; align-items:center; gap:6px; }
+  .ddot { width:8px; height:8px; border-radius:50%; background:#5a6478; flex:none; }
+  .dcard:not(.off) .ddot { background:#5fe08a; box-shadow:0 0 6px #5fe08a; }
+  .dname { flex:1; min-width:0; background:transparent; color:var(--text); border:1px solid transparent; border-radius:5px; padding:2px 4px; font:inherit; font-weight:600; }
+  .dname:hover, .dname:focus { border-color:var(--line); background:#0e1424; }
+  .dmeta { color:var(--dim); font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:50%; }
+  .drow { display:flex; gap:4px; margin-top:5px; }
+  .drow select { flex:1; min-width:0; }
+  .drow button { flex:none; padding:4px 7px; }
+  .dprops { margin-top:5px; border-top:1px solid var(--line); padding-top:4px; }
+  #linkBar { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin:2px 0 6px; font-size:11px; color:var(--dim); }
+  #linkBar button { padding:2px 7px; font-size:11px; }
+  #linkBar button:disabled { opacity:.35; cursor:default; }
+  #netLine { font-size:11px; color:var(--dim); margin:-2px 0 6px; }
+  #netLine.ok { color:#8fe3a0; }
+  #identify { position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:30; pointer-events:none;
+    font-size:min(14vw, 160px); font-weight:800; color:#fff; text-shadow:0 0 30px #5fb4ff, 0 0 4px #000; text-align:center; }
+  #identify.show { display:flex; }
   /* seasons timeline: transition bar (scrub) + status bar (time through the period) */
   #treeTL { margin:6px 0 4px; padding:8px; border:1px solid var(--line); border-radius:8px; background:rgba(40,30,60,.35); }
   #treeTL .tlrow { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
@@ -121,8 +148,9 @@
 <div id="fps"></div>
 <div id="toast"></div>
 <div id="err"></div>
+<div id="identify"></div>
 <div id="remoteModal"><div class="box">
-  <h2>📱 Remote control</h2>
+  <h2>📱 Remote control &amp; more screens</h2>
   <p><b>Another window on this computer:</b><br><button id="btnOpenRemote">Open control window</button></p>
   <div id="rcPhone"></div>
   <p style="text-align:right;margin:8px 0 0"><button id="btnCloseModal">Close</button></p>
@@ -130,13 +158,22 @@
 
 <div id="panel">
   <h1><span id="titleText">❄ Ceiling Snowfall</span> <small><button id="btnRemote" class="only-display" style="padding:2px 7px;font-size:11px" title="Control from another window or your phone">📱 Remote</button> <kbd class="only-display">H</kbd><span class="only-display"> hide</span></small></h1>
+  <div class="row wide only-display"><label title="How this screen is listed on the control panel">This display</label><input id="dispName" placeholder="Name (e.g. Ceiling, Porch strip)"></div>
+  <div id="netLine" class="only-display"></div>
   <div class="rcbar only-remote">
-    <div id="rcStatus">Connecting to the display…</div>
-    <button data-act="tap">🥁 Tap beat</button><button data-act="panel">Show/hide panel on screen</button><button data-act="full">⛶ Fullscreen</button><button id="btnLatency" title="Measure the delay between this remote and the display">⏱ Test latency</button>
+    <div id="rcStatus">Connecting…</div>
+    <button data-act="tap" data-to="source">🥁 Tap beat</button><button data-act="panel" data-to="displays" title="Show/hide the panel on every display">Panels on/off</button><button data-act="full" data-to="displays">⛶ Fullscreen all</button><button id="btnLatency" title="Measure the delay between this remote and the displays">⏱ Test latency</button>
   </div>
+  <details open id="dispBox" class="only-remote">
+    <summary>Displays</summary>
+    <div id="dispList"></div>
+    <div class="hint" id="dispEmpty">No displays yet. Open this page's address without <code>#remote</code> on each screen (add <code>#scene=leds&amp;name=Porch</code> to choose its scene and name).</div>
+  </details>
+  <div class="sub only-remote" style="margin-top:6px">Scene settings — pick the scene to edit (green = displays showing it)</div>
   <div class="btns sceneBtns" id="sceneBtns">
-    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button>
+    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="leds">💡 LED strip</button>
   </div>
+  <div id="linkBar" class="only-remote" title="Changes you make on this tab are copied to the scenes switched on here"></div>
   <div id="treeTL" class="only-tree">
     <div class="tlrow"><button id="tlPlay" title="Play / pause the season timeline">⏸</button><button id="tlRestart" title="Back to the start (sun)">⏮</button><span id="tlSeason">☀ Golden autumn sun</span></div>
     <input type="range" id="tlPos" min="0" max="1000" step="1" value="0" title="Transition: drag to move through the seasons">
@@ -151,11 +188,11 @@
       <button id="btnSys" title="Everything playing on this computer (loopback through snowfall_server.py). Without the server: share a browser tab with audio">🔊 System audio</button>
     </div>
     <div class="btns">
-      <label class="filebtn only-display">🎵 Audio file<input type="file" id="fileIn" accept="audio/*"></label>
+      <label class="filebtn only-audio">🎵 Audio file<input type="file" id="fileIn" accept="audio/*"></label>
       <button id="btnTest" title="Built-in synthetic drum loop to check reactivity">🥁 Test beat</button>
       <button id="btnStop">⏹ Stop</button>
     </div>
-    <div class="row wide only-display"><label>Input device</label><select id="devSel"><option value="">Default input</option></select></div>
+    <div class="row wide only-audio"><label>Input device</label><select id="devSel"><option value="">Default input</option></select></div>
     <div id="status">No audio — using auto-pulse.</div>
     <canvas id="meter" width="620" height="116"></canvas>
     <div class="lamps" id="lamps"></div>
@@ -177,15 +214,15 @@
 
   <details open>
     <summary>Presets</summary>
-    <div class="sub">Tuned for music</div>
-    <div class="btns" id="genreBtns"></div>
+    <div class="sub led-self">Tuned for music</div>
+    <div class="btns led-self" id="genreBtns"></div>
     <div class="sub">Looks</div>
     <div class="btns only-snow" id="presetBtns"></div>
     <div class="btns only-fire" id="firePresetBtns"></div>
     <div class="btns only-leaves" id="leafPresetBtns"></div>
     <div class="btns">
       <button id="btnRandom">🎲 Randomize</button>
-      <button id="btnReset">↺ Reset</button>
+      <button id="btnReset" title="Reset this scene's settings (audio analysis and projector settings are kept)">↺ Reset</button>
     </div>
   </details>
 
@@ -215,10 +252,21 @@
   <div class="hint">
     <kbd>H</kbd> hide panel · <kbd>F</kbd> fullscreen · <kbd>Space</kbd> tap a beat<br>
     <kbd>1</kbd>–<kbd>5</kbd> presets · <kbd>M</kbd> mode · <kbd>R</kbd> randomize look · <kbd>S</kbd> shuffle routing<br>
-    Settings are remembered in this browser.
+    <span class="only-display">Settings are remembered in this browser (and on the node when served by <code>snowfall_server.py</code>).</span>
+    <span class="only-remote">Each scene has its own settings; every display showing a scene follows its settings live.</span>
   </div>
 </div>
 
+<script>
+// report script errors to the node (handy for displays nobody is looking at)
+(function () {
+  let n = 0;
+  const send = msg => { if (n++ > 20 || !/^https?:/.test(location.protocol)) return;
+    try { fetch("/rc/log", { method: "POST", body: (location.hash || "#display") + " " + msg }).catch(() => {}); } catch (e) {} };
+  addEventListener("error", e => send((e.message || "error") + " @" + (e.lineno || "?") + ":" + (e.colno || "?")));
+  addEventListener("unhandledrejection", e => send("unhandled: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+})();
+</script>
 <script>
 "use strict";
 /* ============================================================
@@ -305,8 +353,20 @@ const SCHEMA = [
     { k:"rainLen",    label:"Streak length", type:"range", min:0.3, max:3,   step:0.05, def:1.0 },
     { k:"rainCol",    label:"Rain colour",   type:"color", def:"#9fbfff" },
   ]},
-  { group:"Motion", open:true, items:[
-    { k:"mode",      label:"Mode", scene:"snow", type:"select", options:[["ceiling","Ceiling — falling toward you"],["fall","Wall — classic falling"],["vortex","Vortex — spiral tunnel"]], def:"ceiling" },
+  { group:"LED strip (WS2812B)", open:true, scene:"leds", note:"Paired with ❄ Snowfall: the colours, motion, audio routing and bursts come from the Snowfall settings, so the strip moves with the snow. Edit those on the ❄ tab, or choose “Own settings”.", noteClass:"only-paired", items:[
+    { k:"ledPair",    label:"Pairs with",    type:"select", options:[["snow","❄ Snowfall — its colours, motion & routing"],["self","Own settings (shown below)"]], def:"snow" },
+    { k:"ledCount",   label:"LEDs",          type:"range", min:1,   max:1024, step:1,  def:60 },
+    { k:"ledLayout",  label:"Layout",        type:"select", options:[["strip","Strip — horizontal"],["column","Strip — vertical"],["ring","Ring"],["matrix","Matrix (serpentine wiring)"]], def:"strip" },
+    { k:"ledCols",    label:"Matrix width",  type:"range", min:1,   max:64,  step:1,    def:16, fmt:v=>v+" LEDs" },
+    { k:"ledPattern", label:"Pattern",       type:"select", options:[["drift","Snow drift — flakes travel the strip"],["sparkle","Sparkle — glints on the hits"],["meter","Level meter"],["glow","Glow — breathing colour wash"]], def:"drift" },
+    { k:"ledBright",  label:"Max brightness", type:"range", min:0.05, max:1, step:0.01, def:0.8, fmt:v=>Math.round(v*100)+"%" },
+    { k:"ledSize",    label:"LED size",      type:"range", min:0.3, max:3,   step:0.05, def:1.0 },
+    { k:"ledSpan",    label:"Length on screen", type:"range", min:0.2, max:1, step:0.01, def:0.9, fmt:v=>Math.round(v*100)+"%" },
+    { k:"ledGlow",    label:"Diffusion / glow", type:"range", min:0, max:2,  step:0.01, def:0.8 },
+    { k:"ledBody",    label:"Show unlit LEDs", type:"check", def:true },
+  ]},
+  { group:"Motion", open:true, ledSelf:true, items:[
+    { k:"mode",      label:"Mode", scene:"snow leds", type:"select", options:[["ceiling","Ceiling — falling toward you"],["fall","Wall — classic falling"],["vortex","Vortex — spiral tunnel"]], def:"ceiling" },
     { k:"rainMode",  label:"Mode", scene:"rain", type:"select", options:[["fall","Wall — rain falling"],["ceiling","Ceiling — rain toward you"],["vortex","Vortex — storm spiral"]], def:"fall" },
     { k:"leafMode",  label:"Mode", scene:"leaves", type:"select", options:[["fall","Wall — leaves drifting down"],["ceiling","Ceiling — falling toward you"],["vortex","Vortex — whirlwind"]], def:"fall" },
     { k:"speed",     label:"Speed",          type:"range", min:0,   max:4,   step:0.01, def:1.0 },
@@ -318,8 +378,8 @@ const SCHEMA = [
     { k:"driftPeriod", label:"Drift timescale", type:"range", min:20, max:600, step:5, def:90, fmt:v=>v>=60?(v/60).toFixed(1)+" min":v+" s" },
     { k:"sporadic",  label:"Sporadic rain & leaves", scene:"leaves rain tree", type:"range", min:0, max:1, step:0.01, def:0.75 },
   ]},
-  { group:"Effect routing (audio → visuals)", open:true, routes:true },
-  { group:"Audio analysis", open:false, items:[
+  { group:"Effect routing (audio → visuals)", open:true, routes:true, ledSelf:true },
+  { group:"Audio analysis", open:false, bucket:"src", items:[
     { k:"gain",      label:"Sensitivity",    type:"range", min:-12, max:24,  step:0.5,  def:0, fmt:v=>(v>0?"+":"")+v+" dB" },
     { k:"autoGain",  label:"Auto level",     type:"check", def:true },
     { k:"agcWin",    label:"Auto-level memory", type:"range", min:2, max:30, step:1, def:10, fmt:v=>v+" s" },
@@ -329,33 +389,33 @@ const SCHEMA = [
     { k:"beatHold",  label:"Pause after (no drums for)", type:"range", min:1, max:8, step:0.5, def:2, fmt:v=>v+(v==1?" bar":" bars") },
     { k:"bpm",       label:"Auto-pulse BPM", type:"range", min:0,   max:180, step:1,    def:0, fmt:v=>v?v:"off" },
   ]},
-  { group:"Custom frequency bands", open:false, items:[
+  { group:"Custom frequency bands", open:false, bucket:"src", items:[
     { k:"bandAPos",  label:"Band A centre",  type:"range", min:0, max:1, step:0.001, def:0.16, fmt:v=>hzLabel(posToHz(v)) },
     { k:"bandAW",    label:"Band A width",   type:"range", min:0.1, max:3, step:0.05, def:0.7, fmt:v=>v.toFixed(2)+" oct" },
     { k:"bandBPos",  label:"Band B centre",  type:"range", min:0, max:1, step:0.001, def:0.75, fmt:v=>hzLabel(posToHz(v)) },
     { k:"bandBW",    label:"Band B width",   type:"range", min:0.1, max:3, step:0.05, def:1.0, fmt:v=>v.toFixed(2)+" oct" },
   ]},
-  { group:"Density surges", open:false, items:[
+  { group:"Density surges", open:false, ledSelf:true, items:[
     { k:"burstSize", label:"Surge size",     type:"range", min:20, max:3000, step:10, def:400 },
     { k:"burstLife", label:"Surge lifetime", type:"range", min:0.8, max:8,   step:0.1,  def:3.5, fmt:v=>v+" s" },
     { k:"burstSpeed",label:"Surge spread",   type:"range", min:0.2, max:3,   step:0.05, def:1 },
   ]},
-  { group:"Look", open:false, items:[
+  { group:"Look", open:false, ledSelf:true, items:[
     { k:"glow",      label:"Glow",           type:"range", min:0,   max:2,   step:0.01, def:0.8 },
     { k:"bright",    label:"Brightness",     type:"range", min:0.1, max:4,   step:0.01, def:1.4 },
     { k:"trails",    label:"Trails",         type:"range", min:0,   max:0.97,step:0.01, def:0.35 },
     { k:"dof",       label:"Depth blur", scene:"snow leaves", type:"range", min:0,   max:1,   step:0.01, def:0.4 },
     { k:"thick",     label:"Line weight", scene:"snow rain",    type:"range", min:0.4, max:2.5, step:0.01, def:1.0 },
   ]},
-  { group:"Color", open:false, scene:"snow leaves rain tree", items:[
-    { k:"colA",      label:"Color A", scene:"snow", type:"color", def:"#bfe6ff" },
-    { k:"colB",      label:"Color B", scene:"snow", type:"color", def:"#ffffff" },
+  { group:"Color", open:false, scene:"snow leaves rain tree leds", ledSelf:true, items:[
+    { k:"colA",      label:"Color A", scene:"snow leds", type:"color", def:"#bfe6ff" },
+    { k:"colB",      label:"Color B", scene:"snow leds", type:"color", def:"#ffffff" },
     { k:"bg",        label:"Background", scene:"snow leaves rain", type:"color", def:"#000000" },
     { k:"hueCycle",  label:"Hue cycle",      type:"range", min:0,   max:1,   step:0.01, def:0.0 },
     { k:"hueSpread", label:"Hue spread",     type:"range", min:0,   max:1,   step:0.01, def:0.0 },
     { k:"sat",       label:"Saturation",     type:"range", min:0,   max:2,   step:0.01, def:1.0 },
   ]},
-  { group:"Projector / display", open:false, items:[
+  { group:"Projector / display", open:false, bucket:"disp", items:[
     { k:"flipX",     label:"Mirror X",       type:"check", def:false },
     { k:"flipY",     label:"Mirror Y",       type:"check", def:false },
     { k:"res",       label:"Render scale",   type:"range", min:0.4, max:2,   step:0.05, def:1.0 },
@@ -463,67 +523,335 @@ const GENRES = {
                  arc:     { palette:["pitch",0.6], glow:["tone",0.8] } }) },
 };
 
-const STORE = "ceilingSnow.v3";
-let S = { ...DEFAULTS };
-try { const saved = JSON.parse(localStorage.getItem(STORE) || "null"); if (saved) S = { ...DEFAULTS, ...saved }; } catch(e) {}
-// one-time move from the first, narrow edge-fade defaults to the wider, longer ones
-if (S.edgeV !== 2) { if (S.edgeFade === 0.15) S.edgeFade = DEFAULTS.edgeFade; if (S.edgeHard === 0.35) S.edgeHard = DEFAULTS.edgeHard; if (S.edgeRound === 0.6) S.edgeRound = DEFAULTS.edgeRound; S.edgeV = 2; }
-let saveTimer = 0;
-function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch(e) {} }, 300); rcStateChanged(); }
+/* ============================================================
+   SETTINGS MODEL — one settings set per scene
+   Every scene keeps its own config (look, motion, routing…). On top of that:
+     • source settings (audio analysis, custom bands): shared by everyone, used by whoever analyses the audio
+     • display settings (mirroring, edge fade, render scale): belong to each screen
+   S is the working view the renderer and the panel read: defaults + source + the current scene + this display.
+   ============================================================ */
+const STORE = "ceilingSnow.v4", STORE_V3 = "ceilingSnow.v3", STORE_DISP = "ceilingSnow.display", STORE_CTRL = "ceilingSnow.control";
+const SCENES = ["snow", "fire", "leaves", "rain", "tree", "leds"];
+const SRC_KEYS = new Set(), DISP_KEYS = new Set(["edgeV"]);
+SCHEMA.forEach(g => (g.items || []).forEach(it => { if (g.bucket === "src") SRC_KEYS.add(it.k); else if (g.bucket === "disp") DISP_KEYS.add(it.k); }));
+const bucketOf = k => k === "scene" ? null : SRC_KEYS.has(k) ? "src" : DISP_KEYS.has(k) ? "disp" : "scene";
+function pickKeys(o, b) { const r = {}; for (const k in o) if (bucketOf(k) === b) r[k] = o[k]; return r; }
+const sceneDefaults = () => pickKeys(DEFAULTS, "scene");
+
+// page roles: display (renders one scene) · control (#remote: edits every scene, assigns scenes to displays)
+// · source (#source: a control panel that also listens to the audio and streams the analysis to every display)
+const HP = {};
+(location.hash.slice(1) + "&" + location.search.slice(1)).split("&").forEach(p => {
+  if (!p) return; const i = p.indexOf("="), k = decodeURIComponent(i < 0 ? p : p.slice(0, i));
+  HP[k] = i < 0 ? true : decodeURIComponent(p.slice(i + 1).replace(/\+/g, " "));
+});
+const SOURCE = !!HP.source;
+const REMOTE = SOURCE || !!HP.remote || !!HP.control;         // panel only, nothing rendered
+const LOCAL_AUDIO = !REMOTE || SOURCE;                        // this page can capture and analyse audio itself
+if (REMOTE) document.body.classList.add("remote");
+if (SOURCE) document.body.classList.add("source");
+
+const CFG = { scenes: {}, src: {} };
+const DISP = { id: "", name: "", scene: "snow", disp: {} };   // this page as a display
+const EDIT = { scene: "snow", link: [] };                     // control page: the scene being edited + linked scenes
+let DISPS = {};                                               // control page: every display on the network
+const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+(function loadLocal() {
+  let v4 = lsGet(STORE), d = lsGet(STORE_DISP);
+  const c = lsGet(STORE_CTRL) || {};
+  if (!v4) {          // first run of the multi-scene version: every scene starts from the old shared settings
+    const v3 = lsGet(STORE_V3), old = { ...DEFAULTS, ...(v3 || {}) };
+    // one-time move from the first, narrow edge-fade defaults to the wider, longer ones
+    if (old.edgeV !== 2) { if (old.edgeFade === 0.15) old.edgeFade = DEFAULTS.edgeFade; if (old.edgeHard === 0.35) old.edgeHard = DEFAULTS.edgeHard; if (old.edgeRound === 0.6) old.edgeRound = DEFAULTS.edgeRound; old.edgeV = 2; }
+    v4 = { scenes: {}, src: pickKeys(old, "src") };
+    SCENES.forEach(sc => v4.scenes[sc] = pickKeys(old, "scene"));
+    if (v3 && !d) d = { disp: pickKeys(old, "disp"), scene: old.scene };
+  }
+  SCENES.forEach(sc => CFG.scenes[sc] = { ...sceneDefaults(), ...((v4.scenes || {})[sc] || {}) });
+  CFG.src = { ...pickKeys(DEFAULTS, "src"), ...(v4.src || {}) };
+  d = d || {};
+  let sid = null; try { sid = sessionStorage.getItem("ceilingSnow.dispId"); } catch (e) {}
+  DISP.id = sid || d.id || Math.random().toString(36).slice(2, 10);
+  DISP.homeId = d.id || DISP.id;              // this browser's display id; a second tab gets its own (kept per tab)
+  DISP.name = typeof HP.name === "string" ? HP.name : d.name || "";
+  DISP.scene = SCENES.includes(HP.scene) ? HP.scene : SCENES.includes(d.scene) ? d.scene : "snow";
+  DISP.disp = { ...pickKeys(DEFAULTS, "disp"), ...(d.disp || {}) };
+  EDIT.scene = SCENES.includes(HP.scene) ? HP.scene : SCENES.includes(c.scene) ? c.scene : DISP.scene;
+  EDIT.link = Array.isArray(c.link) ? c.link.filter(x => SCENES.includes(x)) : [];
+})();
+const curScene = () => REMOTE ? EDIT.scene : DISP.scene;
+function viewFor(sc) { return { ...DEFAULTS, ...CFG.src, ...(CFG.scenes[sc] || {}), ...(REMOTE ? {} : DISP.disp), scene: sc }; }
+function withView(sc, fn) { const keep = S; S = viewFor(sc); try { return fn(); } finally { S = keep; } }
+let S = viewFor(curScene());
+
+let persistT = 0;
+function persistLocal() {
+  clearTimeout(persistT);
+  persistT = setTimeout(() => {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ scenes: CFG.scenes, src: CFG.src }));
+      if (REMOTE) localStorage.setItem(STORE_CTRL, JSON.stringify({ scene: EDIT.scene, link: EDIT.link }));
+      else { localStorage.setItem(STORE_DISP, JSON.stringify({ id: DISP.homeId, name: DISP.name, scene: DISP.scene, disp: DISP.disp })); sessionStorage.setItem("ceilingSnow.dispId", DISP.id); }
+    } catch (e) {}
+  }, 300);
+}
+// After any change to S: file each changed key under its scene / the source / this display, and send the
+// differences to everyone else (batched every 40 ms so slider drags stream smoothly).
+const PEND = { cfg: {}, src: {}, disp: null, t: 0 };
+function pendSet(kind, sc, k, v) {
+  if (kind === "cfg") (PEND.cfg[sc] = PEND.cfg[sc] || {})[k] = v;
+  else if (kind === "src") PEND.src[k] = v;
+  else (PEND.disp = PEND.disp || {})[k] = v;
+  if (!PEND.t) PEND.t = setTimeout(flushPend, 40);
+}
+function flushPend() {
+  PEND.t = 0;
+  for (const sc in PEND.cfg) rcSend({ t: "cfg", scene: sc, set: PEND.cfg[sc] });
+  if (Object.keys(PEND.src).length) rcSend({ t: "src", set: PEND.src });
+  if (PEND.disp) rcSend({ t: "disp", id: DISP.id, set: { disp: PEND.disp } });
+  PEND.cfg = {}; PEND.src = {}; PEND.disp = null;
+}
+function save() {
+  if (SCENES.includes(S.scene) && S.scene !== curScene()) switchScene(S.scene, true);   // a loaded setup carries its scene
+  const sc = curScene(), cfg = CFG.scenes[sc];
+  S.scene = sc;
+  for (const k in S) {
+    const b = bucketOf(k), v = S[k];
+    if (b === "scene") {
+      if (cfg[k] !== v) { cfg[k] = v; pendSet("cfg", sc, k, v); }
+      if (REMOTE) for (const o of EDIT.link) if (o !== sc && CFG.scenes[o][k] !== v) { CFG.scenes[o][k] = v; pendSet("cfg", o, k, v); }
+    } else if (b === "src") { if (CFG.src[k] !== v) { CFG.src[k] = v; pendSet("src", null, k, v); } }
+    else if (b === "disp" && !REMOTE) { if (DISP.disp[k] !== v) { DISP.disp[k] = v; pendSet("disp", null, k, v); } }
+  }
+  persistLocal();
+}
+// display: show another scene · control: edit another scene's settings
+function switchScene(sc, keepS) {
+  if (!SCENES.includes(sc)) return;
+  if (REMOTE) EDIT.scene = sc;
+  else if (DISP.scene !== sc) { DISP.scene = sc; rcSend({ t: "disp", id: DISP.id, set: { scene: sc } }); onSceneChanged(); }
+  if (!keepS) S = viewFor(sc);
+  persistLocal();
+}
+let uiT = 0;
+function uiDirty() { if (!uiT) uiT = setTimeout(() => { uiT = 0; syncUI(); }, 30); }
+function applyCfg(sc, set) {
+  if (!SCENES.includes(sc) || !set) return;
+  Object.assign(CFG.scenes[sc], set);
+  if (sc === curScene()) { Object.assign(S, set); uiDirty(); }
+  persistLocal();
+}
+function applySrc(set) { if (!set) return; Object.assign(CFG.src, set); Object.assign(S, set); uiDirty(); persistLocal(); }
+function myRec() { return { id: DISP.id, name: DISP.name || "Display " + DISP.id.slice(0, 4), scene: DISP.scene, disp: DISP.disp }; }
+function applyDisp(id, set, full) {
+  if (!id || !set) return;
+  const old = DISPS[id] || { id, disp: {} };
+  DISPS[id] = full ? { ...set, disp: { ...(set.disp || {}) } } : { ...old, ...set, disp: { ...(old.disp || {}), ...(set.disp || {}) } };
+  if (!REMOTE && id === DISP.id) {
+    if (set.name != null && set.name !== DISP.name) { DISP.name = set.name; if (document.activeElement !== $("dispName")) $("dispName").value = DISP.name; }
+    if (set.disp) { Object.assign(DISP.disp, set.disp); Object.assign(S, set.disp); uiDirty(); }
+    if (set.scene && set.scene !== DISP.scene && SCENES.includes(set.scene)) {
+      DISP.scene = set.scene; S = viewFor(set.scene); onSceneChanged(); uiDirty(); toast((SCENE_INFO[set.scene] || SCENE_INFO.snow).toast);
+    }
+    persistLocal();
+  }
+  if (REMOTE) renderDisplays();
+}
+function applyState(m) {
+  const first = !RC.gotState;
+  if (m.partial && !first) { if (m.displays) for (const id in m.displays) applyDisp(id, m.displays[id], true); return; }
+  RC.gotState = true;
+  if (m.cfg) SCENES.forEach(sc => { if (m.cfg[sc]) CFG.scenes[sc] = { ...sceneDefaults(), ...m.cfg[sc] }; });
+  if (m.src) CFG.src = { ...pickKeys(DEFAULTS, "src"), ...m.src };
+  if (m.displays) { if (!m.partial) DISPS = {}; for (const id in m.displays) DISPS[id] = { ...m.displays[id], disp: { ...(m.displays[id].disp || {}) } }; }
+  if (!REMOTE) {
+    if (m.you) DISP.id = m.you;
+    const r = DISPS[DISP.id];
+    if (r) {
+      if (r.name) DISP.name = r.name;
+      if (SCENES.includes(r.scene) && r.scene !== DISP.scene) { DISP.scene = r.scene; onSceneChanged(); }
+      DISP.disp = { ...pickKeys(DEFAULTS, "disp"), ...(r.disp || {}) };
+    }
+    $("dispName").value = DISP.name;
+  }
+  if (m.tl && !SOURCE) applyTl(m.tl);
+  S = viewFor(curScene()); syncUI(); persistLocal();
+  if (REMOTE) renderDisplays();
+}
 
 /* ============================================================
-   REMOTE CONTROL
-   Same page in "#remote" mode = control panel only. Display and remotes stay in sync over
-   BroadcastChannel (other windows of this browser) and, when served by snowfall_server.py,
-   over the local network (Server-Sent Events + POST relay) for phones.
+   NETWORK
+   Served by snowfall_server.py: every page holds a WebSocket to the node (/ws). The node stores the scene
+   configs, source settings and the display list and relays everything else. Opened straight from a file,
+   windows of the same browser talk over a BroadcastChannel instead (a display then answers for the state).
+   Messages: hello/state · cfg (scene settings) · src (analysis settings) · disp (a display's scene, name and
+   projector settings) · feat (live audio features, ~50/s) · tele (meters & stats, 10/s) · tl (season clock)
+   · act (button presses, sent to "source", "displays" or one display id) · hb (heartbeat) · latency pings.
    ============================================================ */
-const REMOTE = /(^|[#&?])remote\b/.test(location.hash + location.search);
-if (REMOTE) document.body.classList.add("remote");
-const RC = { id: Math.random().toString(36).slice(2), bc: null, server: false, info: null, applying: false, lastPeer: 0, sendT: 0, tele: null, seq: 0, seen: new Map() };
+const RC = { id: Math.random().toString(36).slice(2), bc: null, ws: null, server: false, info: null, gotState: false,
+  lastPeer: -1e9, lastFeat: -1e9, lastSrcFeat: -1e9, lastSrcHb: -1e9, teleAt: -1e9, tele: null, seq: 0, seen: new Map() };
+const HB = {};                    // last heartbeat per display id / page id
+const DROP_OK = new Set(["feat", "tele", "hb", "tl", "lping", "lpong"]);
 function rcSend(msg) {
-  msg.from = RC.id; msg.n = ++RC.seq;   // unique per message, so copies arriving over both BroadcastChannel and the server are dropped
-  try { if (RC.bc) RC.bc.postMessage(msg); } catch (e) {}
-  if (RC.server) fetch("/rc/send?to=" + (REMOTE ? "display" : "remote"), { method: "POST", body: JSON.stringify(msg) }).catch(() => {});
+  msg.from = RC.id; msg.n = ++RC.seq;
+  if (RC.server) {
+    const ws = RC.ws;
+    if (!ws || ws.readyState !== 1 || (ws.bufferedAmount > 256000 && DROP_OK.has(msg.t))) return;
+    try { ws.send(JSON.stringify(msg)); } catch (e) {}
+  } else if (RC.bc) { try { RC.bc.postMessage(msg); } catch (e) {} }
 }
-function rcStateChanged() {
-  if (RC.applying) return;
-  clearTimeout(RC.sendT); RC.sendT = setTimeout(() => rcSend({ t: "S", S }), 60);
-}
-function rcApplyS(newS) {
-  RC.applying = true;
-  try { S = { ...DEFAULTS, ...newS }; syncUI(); try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} }
-  finally { RC.applying = false; }
+const sourceAlive = () => performance.now() - Math.max(RC.lastSrcFeat, RC.lastSrcHb) < 3000;
+const isFeeder = () => SOURCE || (!REMOTE && A.active);          // analyses audio here and streams it to the others
+function dispOnline(id) {
+  const r = DISPS[id], h = HB[id];
+  if (RC.server) return !!(r && r.online);
+  return !!(h && performance.now() - h.at < 6000);
 }
 function rcRecv(m) {
   if (!m || m.from === RC.id) return;
   const key = m.from + ":" + m.n;
   if (RC.seen.has(key)) return;
   RC.seen.set(key, 1);
-  if (RC.seen.size > 500) RC.seen.delete(RC.seen.keys().next().value);
+  if (RC.seen.size > 800) RC.seen.delete(RC.seen.keys().next().value);
   RC.lastPeer = performance.now();
-  if (m.t === "S") rcApplyS(m.S);
-  else if (!REMOTE && m.t === "hello") { rcSend({ t: "S", S }); }
-  else if (!REMOTE && m.t === "act") rcAction(m.a, m.v);
-  else if (REMOTE && m.t === "tele") rcApplyTele(m);
-  else if (!REMOTE && m.t === "lping") {
-    // latency test: answer at once, and again once the next frame has been drawn (control → on screen)
-    rcSend({ t: "lpong", to: m.from, k: m.k, stage: "recv" });
-    const after = () => rcSend({ t: "lpong", to: m.from, k: m.k, stage: "frame" });
-    if (document.hidden) setTimeout(after, 0); else requestAnimationFrame(() => setTimeout(after, 0));
+  switch (m.t) {
+    case "state": if (!m.to || m.to === RC.id) applyState(m); break;
+    case "hello":      // file mode: a display answers with the settings and itself
+      if (!RC.server && !REMOTE) rcSend({ t: "state", partial: true, to: m.from, cfg: CFG.scenes, src: CFG.src, displays: { [DISP.id]: myRec() } });
+      break;
+    case "cfg": applyCfg(m.scene, m.set); break;
+    case "src": applySrc(m.set); break;
+    case "disp": applyDisp(m.id, m.set, m.full); break;
+    case "dispdel": delete DISPS[m.id]; if (REMOTE) renderDisplays(); break;
+    case "hb": onHb(m); break;
+    case "feat": onFeat(m); break;
+    case "tele": if (!isFeeder() && RC.feed && RC.feed.from === m.from) rcApplyTele(m); break;
+    case "tl": if (!SOURCE) applyTl(m); break;
+    case "act": onAct(m); break;
+    case "lping":
+      if (!REMOTE || SOURCE) {
+        // latency test: answer at once, and again once the next frame has been drawn (control → on screen)
+        const who = REMOTE ? "source" : (DISP.name || "display " + DISP.id.slice(0, 4));
+        rcSend({ t: "lpong", to: m.from, k: m.k, stage: "recv", who });
+        const after = () => rcSend({ t: "lpong", to: m.from, k: m.k, stage: "frame", who });
+        if (document.hidden || REMOTE) setTimeout(after, 0); else requestAnimationFrame(() => setTimeout(after, 0));
+      }
+      break;
+    case "lpong": if (m.to === RC.id) latPong(m); break;
+    case "lresult": if (!REMOTE) toast("Remote latency: " + m.summary); break;
   }
-  else if (REMOTE && m.t === "lpong" && m.to === RC.id) latPong(m);
-  else if (!REMOTE && m.t === "lresult") toast("Remote latency: " + m.summary);
 }
-/* ---------- latency test (run from a remote) ---------- */
+function onHb(m) {
+  const id = m.role === "display" ? m.id : m.from;
+  HB[id] = { at: performance.now(), fps: m.fps, role: m.role, scene: m.scene };
+  if (m.role === "source") RC.lastSrcHb = performance.now();
+  if (REMOTE && m.role === "display") {
+    if (!DISPS[id]) DISPS[id] = { id, name: m.name, scene: m.scene, disp: {} };       // file mode: learn displays from their heartbeat
+    renderDisplays();
+  }
+}
+// Several pages may be feeding (a source tab, a display using its own mic, a second source left open):
+// stay with one — a source tab first, then one that actually hears audio — and switch only when it goes quiet.
+function pickFeed(m) {
+  const now = performance.now(), cur = RC.feed, rank = (m.src ? 2 : 0) + (m.live ? 1 : 0);
+  if (!cur || cur.from === m.from || now - cur.at > 1500 || rank > cur.rank) { RC.feed = { from: m.from, at: now, rank }; return true; }
+  return false;
+}
+// live audio features from the feed
+function onFeat(m) {
+  if (m.src) RC.lastSrcFeat = performance.now();
+  if (isFeeder() || !pickFeed(m)) return;
+  RC.lastFeat = performance.now();
+  Object.assign(E.lv, m.lv); Object.assign(E.env, m.env); Object.assign(E.count, m.count);
+  E.live = !!m.live; E.remoteBpm = m.bpm || 0; E.beatPresent = !!m.bp; E.section = m.sec || "—";
+  E.beatIdx = m.bi | 0; E.downIdx = m.di | 0; E.lastBeat = clock() - (m.lb || 99);
+}
+function sendFeat() {
+  const r = v => Math.round(v * 1000) / 1000, o = x => { const y = {}; for (const k in x) y[k] = r(x[k]); return y; };
+  rcSend({ t: "feat", src: SOURCE, live: !!E.live, lv: o(E.lv), env: o(E.env), count: { ...E.count }, bpm: r(engineBpm()), bp: !!E.beatPresent,
+    sec: E.section, bi: E.beatIdx, di: E.downIdx, lb: r(Math.min(99, clock() - E.lastBeat)) });
+}
+function onAct(m) {
+  const to = m.to || "source";
+  const mine = to === "source" ? (SOURCE || (!REMOTE && !sourceAlive())) : to === "displays" ? !REMOTE : (!REMOTE && to === DISP.id);
+  if (mine) rcAction(m.a, m.v);
+}
+function sendAct(a, v, to) { rcSend({ t: "act", a, v, to: to || "source" }); }
+function heartbeat() {
+  const fps = FPS.v ? Math.round(FPS.v) : 0;
+  if (REMOTE) rcSend({ t: "hb", role: SOURCE ? "source" : "control" });
+  else rcSend({ t: "hb", role: "display", id: DISP.id, name: DISP.name || "Display " + DISP.id.slice(0, 4), scene: DISP.scene, fps });
+  if (SOURCE && performance.now() - RC.lastPeer < 5000) rcSend(tlMsg());
+}
+function hello() {
+  const seed = { cfg: CFG.scenes, src: CFG.src };
+  if (REMOTE) rcSend({ t: "hello", role: SOURCE ? "source" : "control", seed });
+  else {
+    rcSend({ t: "hello", role: "display", id: DISP.id, name: DISP.name, scene: DISP.scene, disp: DISP.disp, forceScene: SCENES.includes(HP.scene), forceName: typeof HP.name === "string", seed });
+    if (!RC.server) rcSend({ t: "disp", id: DISP.id, set: myRec(), full: true });
+  }
+}
+function bcInit() {
+  if (RC.bc) return;
+  try { RC.bc = new BroadcastChannel("ceilingSnow.v4"); RC.bc.onmessage = e => rcRecv(e.data); } catch (e) {}
+  hello();
+}
+function wsConnect() {
+  let ws, opened = false;
+  try { ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws"); }
+  catch (e) { return bcInit(); }
+  ws.onopen = () => {
+    opened = true; RC.ws = ws; RC.server = true;
+    if (RC.bc) { try { RC.bc.close(); } catch (e) {} RC.bc = null; }
+    hello();
+    fetch("/rc/info").then(r => r.ok ? r.json() : null).then(info => { if (info) RC.info = info; }).catch(() => {});
+  };
+  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } rcRecv(m); };
+  ws.onclose = () => {
+    if (RC.ws === ws) RC.ws = null;
+    if (opened || RC.server) setTimeout(wsConnect, 2000);    // node restarted: keep trying
+    else bcInit();                                           // plain web server: same-browser windows only
+  };
+}
+function netStatus() {
+  const nDisp = Object.keys(DISPS).filter(dispOnline).length;
+  const src = sourceAlive() ? "🎤 source tab" : performance.now() - RC.lastFeat < 2000 ? "a display's own audio" : null;
+  if (REMOTE) {
+    if (LAT.run || performance.now() < (LAT.hold || 0)) return;
+    const el = $("rcStatus"), ok = RC.server ? !!RC.ws : performance.now() - RC.lastPeer < 3000;
+    el.classList.toggle("ok", ok);
+    if (!ok) { el.textContent = RC.server ? "Reconnecting to the node…" : "Waiting for a display… (keep one open in this browser, or run snowfall_server.py)"; return; }
+    el.textContent = `✓ ${RC.server ? "Connected to the node" : "Linked in this browser"} · ${nDisp} display${nDisp === 1 ? "" : "s"} online · audio: ` +
+      (SOURCE ? (A.active ? "this tab" : "not started — pick an input below") : src || "none (open #source on the host computer)");
+  } else {
+    const el = $("netLine");
+    el.classList.toggle("ok", !!RC.ws);
+    el.textContent = RC.server ? (RC.ws ? "✓ On the node" + (A.active ? " · using this screen's own audio" : src ? " · following the " + src : " · no source yet — open #source on the host") : "Reconnecting to the node…")
+      : performance.now() - RC.lastPeer < 5000 ? "Linked to a control window in this browser" : "";
+  }
+}
+function rcInit() {
+  if (/^https?:/.test(location.protocol)) wsConnect(); else bcInit();
+  setInterval(heartbeat, 2000);
+  setInterval(netStatus, 1000);
+  if (REMOTE) {
+    document.querySelectorAll(".rcbar [data-act]").forEach(b => b.onclick = () => sendAct(b.dataset.act, null, b.dataset.to));
+    $("btnLatency").onclick = latencyTest;
+  } else {
+    const dn = $("dispName"); dn.value = DISP.name;
+    dn.addEventListener("change", () => { DISP.name = dn.value.trim(); persistLocal(); rcSend({ t: "disp", id: DISP.id, set: { name: DISP.name || myRec().name } }); });
+  }
+}
+/* ---------- latency test (run from a remote): round trip to every display and the source ---------- */
 const LAT = { run: null };
 function latStats(a) {
-  if (!a.length) return null;
+  if (!a || !a.length) return null;
   const v = a.slice().sort((x, y) => x - y), q = p => v[Math.min(v.length - 1, Math.floor(p * (v.length - 1) + 0.5))];
   return { n: v.length, min: v[0], med: q(0.5), p90: q(0.9), max: v[v.length - 1] };
 }
 function latencyTest() {
   if (LAT.run) return;
-  const N = 30, run = LAT.run = { sent: {}, recv: [], frame: [], N, done: false };
+  const N = 30, run = LAT.run = { sent: {}, peers: {}, N, done: false };
   const el = $("rcStatus"), btn = $("btnLatency");
   btn.disabled = true; el.textContent = "Measuring latency…";
   let k = 0;
@@ -535,24 +863,20 @@ function latencyTest() {
 }
 function latPong(m) {
   const run = LAT.run; if (!run || run.done || run.sent[m.k] == null) return;
-  const rtt = performance.now() - run.sent[m.k];
-  (m.stage === "frame" ? run.frame : run.recv).push(rtt);
+  const p = run.peers[m.who] = run.peers[m.who] || { recv: [], frame: [] };
+  (m.stage === "frame" ? p.frame : p.recv).push(performance.now() - run.sent[m.k]);
 }
 function latFinish() {
   const run = LAT.run; run.done = true; LAT.run = null; $("btnLatency").disabled = false;
-  const r = latStats(run.recv), f = latStats(run.frame), f1 = x => x.toFixed(1);
-  const path = RC.server ? "via server (network)" : "same browser";
-  let summary;
-  if (!r) summary = `no replies from the display (${path}) — is it open?`;
-  else {
-    const oneWay = r.med / 2, toScreen = f ? f.med - r.med / 2 : null;
-    summary = `round trip median ${f1(r.med)} ms (min ${f1(r.min)}, p90 ${f1(r.p90)}, max ${f1(r.max)}) · ` +
-      `one-way ≈ ${f1(oneWay)} ms` + (toScreen != null ? ` · control → on screen ≈ ${f1(toScreen)} ms` : "") +
-      ` · ${r.n}/${run.N} replies · ${path}`;
+  const f1 = x => x.toFixed(1), path = RC.server ? "via the node (network)" : "same browser";
+  const parts = [], peers = {};
+  for (const who in run.peers) {
+    const r = latStats(run.peers[who].recv), f = latStats(run.peers[who].frame); peers[who] = { recv: r, frame: f };
+    if (r) parts.push(`${who}: round trip ${f1(r.med)} ms (p90 ${f1(r.p90)})` + (f && who !== "source" ? `, on screen ≈ ${f1(f.med - r.med / 2)} ms` : "") + ` · ${r.n}/${run.N}`);
   }
+  const summary = parts.length ? parts.join(" | ") + " · " + path : `no replies (${path}) — is a display open?`;
   $("rcStatus").textContent = "⏱ " + summary;
-  const result = { t: "lresult", summary, recv: r, frame: f, raw: { recv: run.recv.map(x => +x.toFixed(2)), frame: run.frame.map(x => +x.toFixed(2)) },
-    path, ua: navigator.userAgent, at: new Date().toISOString() };
+  const result = { t: "lresult", summary, peers, path, ua: navigator.userAgent, at: new Date().toISOString() };
   rcSend(result);
   if (RC.server) fetch("/rc/latency", { method: "POST", body: JSON.stringify(result) }).catch(() => {});
   LAT.hold = performance.now() + 15000;       // keep the result visible instead of the connection status for a while
@@ -562,50 +886,115 @@ function rcAction(a, v) {
   if (a === "mic") startMic();
   else if (a === "test") startTestBeat();
   else if (a === "stop") { stopAudio(); setStatus("Audio stopped."); }
-  else if (a === "sys") loopbackInfo().then(i => i && i.loopback ? startSystem() : toast("Tab audio has to be shared on the display itself (system loopback needs snowfall_server.py)"));
+  else if (a === "sys") toast("Tab/system audio has to be started on the source (or display) itself");
   else if (a === "tap") manualHit(clock(), 1);
   else if (a === "full") toggleFullscreen();
   else if (a === "panel") panel.classList.toggle("hidden");
+  else if (a === "ident" && !REMOTE) { const el = $("identify"); el.textContent = myRec().name; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 3000); }
 }
-function rcInit() {
-  try { RC.bc = new BroadcastChannel("ceilingSnow"); RC.bc.onmessage = e => rcRecv(e.data); } catch (e) {}
-  if (/^https?:/.test(location.protocol)) {
-    fetch("/rc/info").then(r => r.ok ? r.json() : null).then(info => {
-      if (!info || !info.relay) return;
-      RC.server = true; RC.info = info;
-      const es = new EventSource("/rc/events?role=" + (REMOTE ? "remote" : "display"));
-      es.onmessage = e => { try { rcRecv(JSON.parse(e.data)); } catch (err) {} };
-      if (REMOTE) rcSend({ t: "hello" });
-    }).catch(() => {});
-  }
-  if (REMOTE) {
-    rcSend({ t: "hello" });
-    setInterval(() => { const ok = performance.now() - RC.lastPeer < 3000; const el = $("rcStatus");
-      if (LAT.run || performance.now() < (LAT.hold || 0)) { rcSend({ t: "ping" }); return; }
-      el.textContent = ok ? "✓ Connected to the display" : "Waiting for the display… (keep it open" + (RC.server ? "" : " in this browser") + ")"; el.classList.toggle("ok", ok);
-      rcSend({ t: ok ? "ping" : "hello" }); }, 1500);
-    document.querySelectorAll(".rcbar [data-act]").forEach(b => b.onclick = () => rcSend({ t: "act", a: b.dataset.act }));
-    $("btnLatency").onclick = latencyTest;
-  }
-}
-// display → remotes: live meters, stats and status ~10×/s
+// feeder → everyone: meters, stats and status 10×/s
 function rcTelemetry() {
   const spec = [];
   if (A.active && A.fdata) for (let i = 0; i < 72; i++) { const idx = Math.max(1, binOf(30 * Math.pow(16000 / 30, i / 72))); spec.push(Math.round(clamp01((A.fdata[idx] + 100) / 70) * 100)); }
-  const r3 = o => { const x = {}; for (const k in o) x[k] = Math.round(o[k] * 1000) / 1000; return x; };
   const stats = {}; document.querySelectorAll("#stats b").forEach(b => stats[b.id] = b.textContent);
-  rcSend({ t: "tele", lv: r3(E.lv), env: r3(E.env), drive: lastVis ? r3(lastVis.drive) : {}, spec, stats,
+  rcSend({ t: "tele", src: SOURCE, spec, stats,
     dots: [...$("beatDots").children].map(d => d.className === "on" ? 1 : 0), status: $("status").textContent, err: $("status").classList.contains("err"),
-    active: A.active, on: ["btnMic", "btnSys", "btnTest"].filter(id => $(id).classList.contains("on")), bursts: 0,
-    tl: S.scene === "tree" ? { t: TL.t, P: tlPeriod(), playing: TL.playing, temp: SEA.cur ? SEA.cur.temp : null } : null });
+    active: A.active, on: ["btnMic", "btnSys", "btnTest"].filter(id => $(id).classList.contains("on")) });
 }
 function rcApplyTele(m) {
-  RC.tele = m; E.lv = { ...E.lv, ...m.lv }; E.env = { ...E.env, ...m.env }; lastVis = { drive: m.drive }; A.active = m.active;
+  RC.tele = m; RC.teleAt = performance.now();
   for (const id in m.stats) { const el = $(id); if (el) el.textContent = m.stats[id]; }
   [...$("beatDots").children].forEach((d, i) => d.className = m.dots[i] ? "on" : "");
   setStatus(m.status, m.err);
   ["btnMic", "btnSys", "btnTest"].forEach(id => $(id).classList.toggle("on", m.on.includes(id)));
-  if (m.tl) tlUI(m.tl);
+}
+
+/* ---------- control panel: the displays list ---------- */
+const DCARDS = {}, DPEND = {};
+let dispRenderQ = false;
+function renderDisplays() { if (!dispRenderQ) { dispRenderQ = true; requestAnimationFrame(() => { dispRenderQ = false; renderDisplaysNow(); }); } }
+function dispSend(id, set) {
+  const rec = DISPS[id]; if (!rec) return;
+  if (set.disp) rec.disp = { ...(rec.disp || {}), ...set.disp };
+  for (const k in set) if (k !== "disp") rec[k] = set[k];
+  const p = DPEND[id] = DPEND[id] || { set: {}, t: 0 };
+  for (const k in set) p.set[k] = k === "disp" ? { ...(p.set.disp || {}), ...set.disp } : set[k];
+  if (!p.t) p.t = setTimeout(() => { p.t = 0; rcSend({ t: "disp", id, set: p.set }); p.set = {}; }, 40);
+  renderDisplays();
+}
+function makeDispCard(id) {
+  const card = document.createElement("div"); card.className = "dcard"; card.dataset.id = id;
+  card.innerHTML = `<div class="dtop"><i class="ddot"></i><input class="dname" title="Rename this display"><span class="dmeta"></span></div>
+    <div class="drow"><select class="dscene" title="Scene shown on this display"></select><button data-a="edit" title="Edit this scene's settings">✎</button><button data-a="ident" title="Show this display's name on its screen">🔦</button><button data-a="panel" title="Show/hide its panel">▤</button><button data-a="full" title="Fullscreen (may need a click on the display itself)">⛶</button><button data-a="props" title="Projector settings for this screen">⚙</button><button data-a="del" title="Forget this display">✕</button></div>
+    <div class="dprops" hidden></div>`;
+  const q = s => card.querySelector(s), sel = q(".dscene");
+  SCENES.forEach(sc => { const o = document.createElement("option"); o.value = sc; o.textContent = SCENE_INFO[sc].toast; sel.appendChild(o); });
+  sel.onchange = () => dispSend(id, { scene: sel.value });
+  q(".dname").onchange = e => dispSend(id, { name: e.target.value.trim() || DISPS[id].name });
+  card.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
+    const a = b.dataset.a, rec = DISPS[id];
+    if (a === "edit") { if (rec) setScene(rec.scene); }
+    else if (a === "props") { const p = q(".dprops"); p.hidden = !p.hidden; if (!p.hidden && !p.firstChild) buildDispProps(id, p); }
+    else if (a === "del") { rcSend({ t: "dispdel", id }); delete DISPS[id]; renderDisplays(); }
+    else sendAct(a, null, id);
+  });
+  return DCARDS[id] = card;
+}
+function buildDispProps(id, box) {
+  SCHEMA.find(g => g.bucket === "disp").items.forEach(it => {
+    const row = document.createElement("div"); row.className = "row" + (it.type === "range" ? "" : " wide");
+    const lab = document.createElement("label"); lab.textContent = it.label; row.appendChild(lab);
+    let el;
+    const set = v => dispSend(id, { disp: { [it.k]: v } });
+    if (it.type === "range") { el = makeRange(it, set); row.appendChild(el); row.appendChild(el._out); }
+    else if (it.type === "select") { el = makeSelect(it.options, set); row.appendChild(el); }
+    else { el = document.createElement("input"); el.type = "checkbox"; el.style.justifySelf = "start"; el.onchange = () => set(el.checked); row.appendChild(el); }
+    el._it = it; el.dataset.k = it.k; box.appendChild(row);
+  });
+  updateDispProps(id, box);
+}
+function updateDispProps(id, box) {
+  const d = { ...pickKeys(DEFAULTS, "disp"), ...((DISPS[id] || {}).disp || {}) };
+  box.querySelectorAll("[data-k]").forEach(el => {
+    if (el === document.activeElement) return;
+    const k = el.dataset.k, it = el._it;
+    if (it.type === "check") el.checked = !!d[k]; else el.value = d[k];
+    if (el._out) el._out.textContent = fmt(it, +d[k]);
+  });
+}
+function renderDisplaysNow() {
+  const box = $("dispList"); if (!box) return;
+  const ids = Object.keys(DISPS).sort((a, b) => (dispOnline(b) - dispOnline(a)) || String(DISPS[a].name || "").localeCompare(String(DISPS[b].name || "")));
+  for (const id in DCARDS) if (!DISPS[id]) { DCARDS[id].remove(); delete DCARDS[id]; }
+  const counts = {};
+  ids.forEach(id => {
+    const rec = DISPS[id], card = DCARDS[id] || makeDispCard(id), on = dispOnline(id), h = HB[id];
+    if (box.children[ids.indexOf(id)] !== card) box.insertBefore(card, box.children[ids.indexOf(id)] || null);
+    card.classList.toggle("off", !on);
+    if (on) counts[rec.scene] = (counts[rec.scene] || 0) + 1;
+    const nm = card.querySelector(".dname"); if (document.activeElement !== nm) nm.value = rec.name || id;
+    const sel = card.querySelector(".dscene"); if (document.activeElement !== sel) sel.value = SCENES.includes(rec.scene) ? rec.scene : "snow";
+    card.querySelector(".dmeta").textContent = on ? [h && h.fps ? h.fps + " fps" : "", rec.addr || ""].filter(Boolean).join(" · ") : "offline";
+    card.querySelector('[data-a="del"]').hidden = on;
+    const p = card.querySelector(".dprops"); if (!p.hidden) updateDispProps(id, p);
+  });
+  $("dispEmpty").hidden = ids.length > 0;
+  document.querySelectorAll("#sceneBtns button").forEach(b => { const c = b.querySelector(".cnt"); if (c) c.textContent = counts[b.dataset.scene] || ""; });
+}
+function buildLinkBar() {
+  const bar = $("linkBar"); if (!bar) return;
+  bar.innerHTML = "<span>Edits also go to:</span>";
+  SCENES.forEach(sc => {
+    const b = document.createElement("button"); b.dataset.scene = sc; b.textContent = SCENE_INFO[sc].toast;
+    b.onclick = () => { const i = EDIT.link.indexOf(sc); if (i >= 0) EDIT.link.splice(i, 1); else EDIT.link.push(sc); persistLocal(); syncLinkBar(); };
+    bar.appendChild(b);
+  });
+  syncLinkBar();
+}
+function syncLinkBar() {
+  document.querySelectorAll("#linkBar button").forEach(b => {
+    const sc = b.dataset.scene; b.disabled = sc === EDIT.scene; b.classList.toggle("on", sc !== EDIT.scene && EDIT.link.includes(sc));
+  });
 }
 
 /* ============================================================
@@ -632,6 +1021,9 @@ function buildUI() {
     const d = document.createElement("details"); d.open = g.open;
     d.innerHTML = `<summary>${g.group}</summary>`;
     if (g.scene) d.dataset.scenes = g.scene;
+    if (g.bucket) d.dataset.bucket = g.bucket;
+    if (g.ledSelf) d.classList.add("led-self");
+    if (g.note) { const n = document.createElement("div"); n.className = "hint " + (g.noteClass || ""); n.style.margin = "2px 0 6px"; n.textContent = g.note; d.appendChild(n); }
     if (g.routes) {
       const opts = document.createElement("div"); opts.className = "routeopts";
       opts.innerHTML = `<button id="btnShuffle" title="Pseudo-random routing (key S)">🎲 Shuffle</button><button id="btnUnsolo">Clear solo</button>
@@ -685,14 +1077,14 @@ function buildUI() {
   $("btnSave").onclick = quickSave; $("btnLoad").onclick = () => loadSetup(+$("saveSel").value); $("btnDel").onclick = deleteSetup;
   $("btnSaveFile").onclick = saveToFile;
   // season timeline controls: run locally on the display, or are sent to it from a remote
-  const tlDo = (a, v) => REMOTE ? rcSend({ t: "act", a, v }) : tlAction(a, v);
+  const tlDo = (a, v) => tlOwner() ? tlAction(a, v) : sendAct(a, v, "source");
   $("tlPlay").onclick = () => tlDo("tlplay");
   $("tlRestart").onclick = () => tlDo("tlrestart");
   const pos = $("tlPos");
   pos.addEventListener("pointerdown", () => TL.dragging = true);
   pos.addEventListener("pointerup", () => TL.dragging = false);
   pos.addEventListener("change", () => { TL.dragging = false; tlDo("tlseek", pos.value / 1000); });
-  pos.addEventListener("input", () => { const p = pos.value / 1000; $("tlSeason").textContent = seasonName(p); if (!REMOTE) tlAction("tlseek", p); });
+  pos.addEventListener("input", () => { const p = pos.value / 1000; $("tlSeason").textContent = seasonName(p); tlDo("tlseek", p); });
   $("cfgFileIn").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) openFromFile(f); });
   $("btnCopy").onclick = copySettings; $("btnPaste").onclick = showPaste; $("btnApplyPaste").onclick = applyPaste;
   $("saveName").addEventListener("keydown", e => { if (e.key === "Enter") quickSave(); });
@@ -701,7 +1093,11 @@ function buildUI() {
   Object.keys(FIRE_LOOKS).forEach(name => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => applyFireLook(name); fb.appendChild(b); });
   const lb = $("leafPresetBtns");
   Object.keys(LEAF_LOOKS).forEach(name => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => applyLeafLook(name); lb.appendChild(b); });
-  document.querySelectorAll("#sceneBtns button").forEach(b => b.onclick = () => setScene(b.dataset.scene));
+  document.querySelectorAll("#sceneBtns button").forEach(b => {
+    b.onclick = () => setScene(b.dataset.scene);
+    if (REMOTE) { const c = document.createElement("span"); c.className = "cnt"; b.appendChild(c); }
+  });
+  if (REMOTE) buildLinkBar();
   const pb = $("presetBtns");
   Object.keys(PRESETS).forEach((name, i) => {
     const b = document.createElement("button"); b.textContent = name; b.title = "Key " + (i+1);
@@ -716,7 +1112,7 @@ function buildUI() {
   $("btnUnsolo").onclick = () => { TARGETS.forEach(([t]) => S["solo_" + t] = false); save(); syncSolo(); };
   $("selAutoShuffle").onchange = e => { S.autoShuffle = e.target.value; save(); };
   $("chkNorm").onchange = e => { S.normalize = e.target.checked; save(); };
-  $("btnReset").onclick = () => { S = { ...DEFAULTS }; resetHue(); syncUI(); save(); toast("Reset to defaults"); };
+  $("btnReset").onclick = () => { S = { ...DEFAULTS, ...pickKeys(S, "src"), ...pickKeys(S, "disp"), scene: curScene() }; resetHue(); syncUI(); save(); toast("Reset " + SCENE_INFO[curScene()].toast + " to defaults"); };
   syncUI();
 }
 function syncUI() {
@@ -731,6 +1127,7 @@ function syncUI() {
 }
 function onChange(k) {
   $("fps").style.display = S.showFps ? "block" : "none";
+  if (k === "ledPair") syncScene();
   if (k === "res" || k === "*") resize();
 }
 // ---------- scenes ----------
@@ -748,7 +1145,9 @@ const SCENE_LABELS = {
             hue:"Hue shift (weather)", wind:"Wind gust", flash:"Lightning flash", turb:"Turbulence", glow:"Sun & weather glow",
             trails:"Trails / ghosting", palette:"Palette turn (weather)" },
 };
-const SCENE_HIDE_ROUTES = { rain: ["spin"] };   // rain streaks are angled by the wind, so spin has no effect there
+SCENE_LABELS.leds = { speed:"Drift speed", push:"Shockwave", size:"Flake width", spawn:"Sparkle burst", density:"Lit density", bright:"Brightness",
+  twinkle:"Twinkle", hue:"Hue shift", wind:"Drift gust", flash:"Flash", turb:"Wobble", glow:"Glow", trails:"Trails", palette:"Palette turn" };
+const SCENE_HIDE_ROUTES = { rain: ["spin"], leds: ["spin", "swirl"] };   // rain streaks are angled by the wind, so spin has no effect there
 const FIRE_KEYS = ["fireHeight","fireWidth","fireFlicker","coalGlow","emberCount","emberSize","showLogs","fireCore","fireMid","fireEdge"];
 const FIRE_LOOKS = {
   "Cozy hearth":    { fireHeight:0.9, fireWidth:0.6, fireFlicker:0.4, coalGlow:1.0, emberCount:700,  emberSize:1.0, fireCore:"#ffe28a", fireMid:"#ff7a14", fireEdge:"#b81e08", turb:0.6, speed:0.9, trails:0.2, glow:0.9 },
@@ -774,6 +1173,7 @@ const SCENE_INFO = {
   leaves: { title:"🍁 Fall Leaves",     doc:"Fall Leaves — Audio-Reactive WebGL Autumn",          toast:"🍁 Fall leaves" },
   rain:   { title:"🌧 Rain",            doc:"Rain — Audio-Reactive WebGL Rain",                    toast:"🌧 Rain" },
   tree:   { title:"🌳 Seasons Tree",    doc:"Seasons Tree — Audio-Reactive WebGL Autumn to Winter", toast:"🌳 Seasons tree" },
+  leds:   { title:"💡 LED Strip",       doc:"LED Strip — Audio-Reactive WS2812B Pixels",           toast:"💡 LED strip" },
 };
 function tlFmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s2 = String(sec % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${s2}` : `${m}:${s2}`; }
 function tlUI(st) {
@@ -785,29 +1185,40 @@ function tlUI(st) {
   $("tlSeason").textContent = seasonName(p);
   $("tlPlay").textContent = st.playing ? "⏸" : "▶";
 }
-function setScene(sc) { S.scene = sc; SURGE.list.length = 0;
-  syncUI(); save(); toast((SCENE_INFO[sc] || SCENE_INFO.snow).toast); }
+// scene buttons: a display switches what it shows; the control panel switches which scene's settings it edits
+function setScene(sc) {
+  if (!SCENES.includes(sc)) return;
+  switchScene(sc); syncUI();
+  toast(REMOTE ? "Editing " + SCENE_INFO[sc].toast + " settings" : SCENE_INFO[sc].toast);
+}
+function onSceneChanged() {        // this display now shows another scene: drop what the old one left behind
+  SURGE.list.length = 0;
+  LED.cur.fill(0); LED.spk.fill(0); LED.sparks.length = 0;
+}
 function syncScene() {
   const sc = SCENE_INFO[S.scene] ? S.scene : "snow", fire = sc === "fire";
   document.body.dataset.scene = sc;
+  document.body.classList.toggle("led-paired", sc === "leds" && S.ledPair !== "self");
   document.querySelectorAll("#sceneBtns button").forEach(b => b.classList.toggle("on", b.dataset.scene === sc));
-  $("titleText").textContent = SCENE_INFO[sc].title;
-  document.title = SCENE_INFO[sc].doc;
+  $("titleText").textContent = (SOURCE ? "🎤 Source · " : REMOTE ? "📱 Control · " : "") + SCENE_INFO[sc].title;
+  document.title = SOURCE ? "Source — Ceiling Snowfall" : REMOTE ? "Control — Ceiling Snowfall" : SCENE_INFO[sc].doc;
+  if (REMOTE) syncLinkBar();
   TARGETS.forEach(([t]) => {
     const r = routeEls[t]; if (!r) return;
     r.lab.textContent = fire ? FIRE_LABELS[t] : (SCENE_LABELS[sc] && SCENE_LABELS[sc][t]) || r.lab.dataset.snow;
     r.row.style.display = (SCENE_HIDE_ROUTES[sc] || []).includes(t) ? "none" : "";
   });
-  if (sc === "tree" && !REMOTE) try { tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing }); } catch (e) {}
+  if (sc === "tree") try { tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing }); } catch (e) {}
 }
 const EDGE_KEYS = ["edgeFade","edgeHard","edgeRound","edgeShape","edgeInset"];
 const TREE_KEYS = ["treePeriod","treeLoop","treeSize","treeSeed","treeOrbit","treeLeaves","weatherAmt","treeDream","rainCount","rainLen","rainCol","rainMode"];
-const KEEP_ON_PRESET = ["scene", ...FIRE_KEYS, ...LEAF_KEYS, ...TREE_KEYS, "gain","autoGain","agcWin","agcRange","onsetSens","flipX","flipY","res","showFps",...EDGE_KEYS,"bpm","normalize","autoShuffle"];
+const LED_KEYS = ["ledPair","ledCount","ledLayout","ledCols","ledPattern","ledBright","ledSize","ledSpan","ledGlow","ledBody"];
+const KEEP_ON_PRESET = ["scene", ...LED_KEYS, ...FIRE_KEYS, ...LEAF_KEYS, ...TREE_KEYS, "gain","autoGain","agcWin","agcRange","onsetSens","flipX","flipY","res","showFps",...EDGE_KEYS,"bpm","normalize","autoShuffle"];
 function applyPreset(name) {
   const keep = {}; KEEP_ON_PRESET.forEach(k => keep[k] = S[k]);
   S = { ...DEFAULTS, ...PRESETS[name], ...keep }; resetHue(); syncUI(); save(); toast(name);
 }
-const KEEP_ON_GENRE = ["scene", ...FIRE_KEYS, ...LEAF_KEYS, ...TREE_KEYS, "beatGate","beatHold","gain","autoGain","agcRange","flipX","flipY","res","showFps",...EDGE_KEYS,"bpm","normalize","autoShuffle"];
+const KEEP_ON_GENRE = ["scene", ...LED_KEYS, ...FIRE_KEYS, ...LEAF_KEYS, ...TREE_KEYS, "beatGate","beatHold","gain","autoGain","agcRange","flipX","flipY","res","showFps",...EDGE_KEYS,"bpm","normalize","autoShuffle"];
 function applyGenre(name) {
   const keep = {}; KEEP_ON_GENRE.forEach(k => keep[k] = S[k]);
   S = { ...DEFAULTS, ...GENRES[name], ...keep }; resetHue(); syncUI(); save(); toast("Tuned for " + name);
@@ -901,6 +1312,12 @@ function randomize() {
       turb:r(0.4,1.3), speed:r(0.7,1.5), trails:r(0,0.45), wind:r(-0.4,0.4) });
     shuffleRoutes(false); resetHue(); syncUI(); save(); toast("Randomized"); return;
   }
+  if (S.scene === "leds") {
+    Object.assign(S, { ledPattern: pick(["drift", "drift", "sparkle", "meter", "glow"]), ledGlow: r(0.4, 1.4) });
+    if (S.ledPair !== "self") { syncUI(); save(); toast("Randomized the LED pattern (colours & routing follow ❄ Snowfall)"); return; }
+    Object.assign(S, { mode: pick(["ceiling", "fall", "vortex"]), speed: r(0.5, 1.8), wind: r(-0.6, 0.6), turb: r(0.2, 1.2), glow: r(0.5, 1.3), trails: r(0, 0.6), hueSpread: r(0, 0.5) });
+    shuffleRoutes(false); resetHue(); syncUI(); save(); toast("Randomized"); return;
+  }
   if (S.scene === "tree") {
     Object.assign(S, { treeSeed: 1 + Math.floor(Math.random() * 99), treeSize: r(0.8, 1.25), treeOrbit: r(0.05, 0.5), treeLeaves: r(0.7, 1.4), weatherAmt: r(0.6, 1.4), treeDream: r(0.3, 0.9) });
     shuffleRoutes(false); resetHue(); syncUI(); save(); toast("Randomized"); return;
@@ -940,6 +1357,11 @@ function syncSolo() {
 }
 // pseudo-random routing: impulse effects get hit sources, level effects get levels; a few left off for clarity
 function shuffleRoutes(announce) {
+  shuffleRoutesIn(S);
+  syncUI(); save();
+  if (announce !== false) toast("Shuffled: " + TARGETS.filter(([t]) => S["r_" + t] !== "none").map(([t, l]) => SOURCES.find(s => s[0] === S["r_" + t])[1].split(" ")[0] + "→" + l).slice(0, 4).join(", ") + "…");
+}
+function shuffleRoutesIn(S) {      // works on any settings object (the source also shuffles scenes nobody is editing)
   const pick = a => a[Math.floor(Math.random() * a.length)], r = (a, b) => a + Math.random() * (b - a);
   const hits = ["kick","bassHit","snare","hat","beat","bar","bassP","midP","trebP"], levels = ["bass","mid","treble","loud","bandA","bandB","tone","change","noise","build"];
   const bag = hits.slice().sort(() => Math.random() - 0.5);
@@ -959,8 +1381,23 @@ function shuffleRoutes(announce) {
     if (src !== "none") active++;
     S["r_" + t] = src; S["a_" + t] = +(src === "none" ? S["a_" + t] : r(0.8, 2.6)).toFixed(2); S["solo_" + t] = false;
   });
-  syncUI(); save();
-  if (announce !== false) toast("Shuffled: " + TARGETS.filter(([t]) => S["r_" + t] !== "none").map(([t, l]) => SOURCES.find(s => s[0] === S["r_" + t])[1].split(" ")[0] + "→" + l).slice(0, 4).join(", ") + "…");
+}
+// "Auto-shuffle every N bars": run by whoever analyses the audio — the source tab for every scene,
+// otherwise a display using its own audio for the scene it shows
+function autoShuffleTick() {
+  if (!E.live) return;
+  const seen = V.barSeen = V.barSeen && typeof V.barSeen === "object" ? V.barSeen : {};
+  for (const sc of SOURCE ? SCENES : [curScene()]) {
+    const n = +CFG.scenes[sc].autoShuffle;
+    if (!(n > 0)) { seen[sc] = null; continue; }
+    if (seen[sc] == null) seen[sc] = E.count.bar;
+    if (E.count.bar - seen[sc] < n) continue;
+    seen[sc] = E.count.bar;
+    if (sc === curScene()) { shuffleRoutes(true); continue; }
+    const o = { ...CFG.scenes[sc] }; shuffleRoutesIn(o);
+    const set = {}; for (const k in o) if (o[k] !== CFG.scenes[sc][k]) set[k] = o[k];
+    Object.assign(CFG.scenes[sc], set); rcSend({ t: "cfg", scene: sc, set }); persistLocal();
+  }
 }
 let toastT = 0;
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 1400); }
@@ -2178,28 +2615,43 @@ function pineFrame(t, age, snow, yaw, pulse) {
 /* ---------- season timeline: sun → wind & leaves → rain → snow → deep winter ---------- */
 const TL = { t: 0, playing: true, dir: 1 };
 try { const x = JSON.parse(localStorage.getItem("ceilingSnow.tl") || "null"); if (x) Object.assign(TL, x); } catch (e) {}
-const tlPeriod = () => Math.max(10, (+S.treePeriod || 15) * 60);
+// the clock is shared: the source tab runs it while any display shows the tree and the displays follow;
+// without a source each display runs its own
+const tlCfg = k => (CFG.scenes.tree || DEFAULTS)[k];
+const tlPeriod = () => Math.max(10, (+tlCfg("treePeriod") || 15) * 60);
 const tlProgress = () => Math.min(1, Math.max(0, TL.t / tlPeriod()));
+const tlOwner = () => SOURCE || (!REMOTE && !sourceAlive());
+const tlMsg = () => ({ t: "tl", tt: TL.t, playing: TL.playing, dir: TL.dir });
 function tlSave() { try { localStorage.setItem("ceilingSnow.tl", JSON.stringify({ t: TL.t, playing: TL.playing, dir: TL.dir })); } catch (e) {} }
+function tlTemp() { try { return withView("tree", () => climateTemp(tlProgress())); } catch (e) { return null; } }
 function tlAdvance(dt) {
-  if (S.scene !== "tree" || REMOTE) return;
+  if (REMOTE && !SOURCE) return;
+  if (SOURCE ? !Object.keys(DISPS).some(id => DISPS[id].scene === "tree" && dispOnline(id)) : curScene() !== "tree") return;
   const P = tlPeriod();
   if (TL.t > P) TL.t = P;
   if (TL.playing) {
     TL.t += dt * TL.dir;
     if (TL.t >= P) {
-      if (S.treeLoop === "loop") TL.t = 0;                                   // the season easing fades it back to sun
-      else if (S.treeLoop === "pingpong") { TL.t = P; TL.dir = -1; }
+      const loop = tlCfg("treeLoop");
+      if (loop === "loop") TL.t = 0;                                       // the season easing fades it back to sun
+      else if (loop === "pingpong") { TL.t = P; TL.dir = -1; }
       else { TL.t = P; TL.playing = false; }
     } else if (TL.t <= 0 && TL.dir < 0) { TL.t = 0; TL.dir = 1; }
   }
-  if ((TL.saveT = (TL.saveT || 0) + dt) > 2) { TL.saveT = 0; tlSave(); }
+  if (tlOwner() && (TL.saveT = (TL.saveT || 0) + dt) > 2) { TL.saveT = 0; tlSave(); }
 }
 function tlAction(a, v) {
-  if (a === "tlplay") { if (!TL.playing && TL.t >= tlPeriod() && S.treeLoop === "stop") TL.t = 0; TL.playing = !TL.playing; }
+  if (a === "tlplay") { if (!TL.playing && TL.t >= tlPeriod() && tlCfg("treeLoop") === "stop") TL.t = 0; TL.playing = !TL.playing; }
   else if (a === "tlrestart") { TL.t = 0; TL.dir = 1; }
   else if (a === "tlseek") TL.t = Math.min(1, Math.max(0, +v || 0)) * tlPeriod();
-  tlSave(); tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing });
+  tlSave(); tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: tlTemp() });
+  if (SOURCE) rcSend(tlMsg());
+}
+function applyTl(m) {            // follow the source's clock
+  if (!m || typeof m.tt !== "number") return;
+  if (Math.abs(TL.t - m.tt) > 0.4 || TL.playing !== !!m.playing) TL.t = m.tt;
+  TL.playing = !!m.playing; TL.dir = m.dir < 0 ? -1 : 1;
+  if (REMOTE && curScene() === "tree") tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: tlTemp() });
 }
 const SEASONS = [
   { at: 0.00, precip: 0.00, name: "☀ Golden autumn sun",   sun: 1.00, wind: 0.15, leafFall: 0.10, foliage: 1.00, brown: 0.00, rain: 0.00, snow: 0.00, cover: 0.00, cloud: 0.12, fog: 0.18,
@@ -2327,6 +2779,238 @@ function gustUniforms(u) {
   g.forEach((x, i) => { GUSTU.A.set([x.e, x.dir, x.c, x.T], i * 4); GUSTU.B.set([x.D, x.lift, 0, 0], i * 4); });
   gl.uniform1i(u.uGustN, g.length);
   if (u["uGustA[0]"]) { gl.uniform4fv(u["uGustA[0]"], GUSTU.A); gl.uniform4fv(u["uGustB[0]"], GUSTU.B); }
+}
+
+/* ---------- 💡 LED strip: 1–N WS2812B pixels with a light show paired with the snowfall ----------
+   Each frame every LED gets one RGB value (like the 24-bit colour a real strip is sent), computed from
+   the paired scene's settings and the same audio → effect mapping the snow uses: its colours and hue,
+   its motion mode (fall / ceiling / vortex), speed, wind, twinkle, shockwaves, flashes and bursts.
+   The pixels are then drawn as 5050 packages with a diffuse glow. */
+const LED_MAX = 1024, LED_FLAKES = 160;
+const VS_LED = `#version 300 es
+layout(location=0) in vec2 aPos;
+layout(location=1) in vec3 aCol;
+uniform float uPx, uHalo;
+out vec3 vCol;
+void main(){ vCol = aCol; gl_Position = vec4(aPos, 0.0, 1.0); gl_PointSize = uPx * uHalo; }`;
+const FS_LED = `#version 300 es
+precision highp float;
+in vec3 vCol;
+uniform float uHalo, uGlow, uBody;
+out vec4 o;
+float halo(float r){ float x = r * 3.0; return 1.0 / (1.0 + x * x); }
+void main(){
+  vec2 p = (gl_PointCoord - 0.5) * uHalo;          // units of the LED package: the 5050 body is |p| < 0.5
+  float r = length(p), R = 0.5 * uHalo;
+  float pkg = 1.0 - smoothstep(0.40, 0.48, max(abs(p.x), abs(p.y)));
+  float lens = 1.0 - smoothstep(0.2, 0.34, r);     // the round diffuser over the three emitters
+  float lum = max(vCol.r, max(vCol.g, vCol.b));
+  vec3 c = vec3(0.05, 0.05, 0.046) * pkg * uBody * (1.0 - 0.6 * lens);
+  c += vCol * lens * 1.6 + vec3(lum * lum * 0.8) * (1.0 - smoothstep(0.0, 0.18, r));   // white-hot when driven hard
+  float h = max(0.0, (halo(r) - halo(R)) / (1.0 - halo(R)));
+  c += vCol * h * uGlow;
+  o = vec4(c, 1.0);
+}`;
+const progLed = program(VS_LED, FS_LED);
+const fract = x => x - Math.floor(x);
+const hash01 = x => fract(Math.sin(x * 12.9898 + 4.1414) * 43758.5453);
+const LED = { n: 0, sig: "", body: 8, cols: 1, rows: 1, grid: new Int16Array(0), ring: false, matrix: false, L: null, glowK: 1,
+  pos: new Float32Array(LED_MAX * 2), gx: new Float32Array(LED_MAX), gy: new Float32Array(LED_MAX),
+  acc: new Float32Array(LED_MAX * 3), cur: new Float32Array(LED_MAX * 3), spk: new Float32Array(LED_MAX), spkCol: new Float32Array(LED_MAX * 3),
+  bars: new Float32Array(64), gpu: new Float32Array(LED_MAX * 5), seeds: Float32Array.from({ length: LED_FLAKES * 4 }, () => Math.random()),
+  sparks: [], spkAcc: 0, lvl: 0, pk: 0, vao: gl.createVertexArray(), buf: gl.createBuffer() };
+gl.bindVertexArray(LED.vao); gl.bindBuffer(gl.ARRAY_BUFFER, LED.buf); gl.bufferData(gl.ARRAY_BUFFER, LED.gpu.byteLength, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
+gl.bindVertexArray(null);
+
+// where each LED sits, in wiring order (pixel 0 is the first one on the data line)
+function ledLayout() {
+  const n = Math.max(1, Math.min(LED_MAX, S.ledCount | 0)), lay = S.ledLayout, span = +S.ledSpan || 0.9, asp = fboW / fboH;
+  const sig = [n, lay, S.ledCols | 0, span, S.ledSize, asp.toFixed(4), fboH].join();
+  if (sig === LED.sig) return;
+  LED.sig = sig; LED.n = n; LED.ring = lay === "ring"; LED.matrix = lay === "matrix";
+  let pitch;                       // distance between neighbouring LEDs, in units of half the screen height
+  if (LED.matrix) {
+    const cols = LED.cols = Math.max(1, Math.min(n, S.ledCols | 0 || 16)), rows = LED.rows = Math.ceil(n / cols);
+    pitch = Math.min(2 * asp * span / cols, 2 * span / rows);
+    LED.grid = new Int16Array(cols * rows).fill(-1);
+    for (let i = 0; i < n; i++) {
+      const r = Math.floor(i / cols), c0 = i % cols, c = r % 2 ? cols - 1 - c0 : c0;     // serpentine, like most WS2812B panels
+      LED.gx[i] = c; LED.gy[i] = r; LED.grid[r * cols + c] = i;
+      LED.pos[i * 2] = (c - (cols - 1) / 2) * pitch / asp; LED.pos[i * 2 + 1] = ((rows - 1) / 2 - r) * pitch;
+    }
+  } else {
+    LED.cols = n; LED.rows = 1;
+    const R = 0.85 * span;
+    pitch = n < 2 ? 1 : LED.ring ? 2 * Math.PI * R / n : (lay === "column" ? 1.9 * span : 1.92 * asp * span) / (n - 1);
+    for (let i = 0; i < n; i++) {
+      let x = 0, y = 0;
+      if (LED.ring) { const a = i / n * Math.PI * 2; x = Math.sin(a) * R; y = Math.cos(a) * R; }
+      else if (n > 1 && lay === "column") y = 0.95 * span - i * pitch;
+      else if (n > 1) x = -0.96 * asp * span + i * pitch;
+      LED.gx[i] = i; LED.gy[i] = 0; LED.pos[i * 2] = x / asp; LED.pos[i * 2 + 1] = y;
+    }
+  }
+  // package ≈ 40 % of the pitch (a 60 LED/m strip has 5 mm LEDs every 16.7 mm); a lone LED is ~12 % of the screen height
+  LED.body = Math.max(2, Math.min(pitch * 0.42, 0.24) * (+S.ledSize || 1) * fboH / 2);
+}
+function hueRot(c, h, sat) {       // rotate a colour around the grey axis, then set its saturation
+  const a = h * 6.2832, cs = Math.cos(a), k = 0.57735 * Math.sin(a), m = (c[0] + c[1] + c[2]) / 3 * (1 - cs);
+  const r = c[0] * cs + k * (c[2] - c[1]) + m, g = c[1] * cs + k * (c[0] - c[2]) + m, b = c[2] * cs + k * (c[1] - c[0]) + m;
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return [Math.max(0, y + (r - y) * sat), Math.max(0, y + (g - y) * sat), Math.max(0, y + (b - y) * sat)];
+}
+function ledSpark(i, c, a) { if (i < 0 || i >= LED.n) return; if (a >= LED.spk[i]) { LED.spk[i] = a; LED.spkCol.set(c, i * 3); } }
+// "spawn" bursts in the paired scene → a few sparks shooting out from one point of the strip
+function ledSpawn(n) {
+  const P = S, k = Math.max(1, Math.min(14, Math.round(n / Math.max(20, +P.burstSize || 400) * 8)));
+  const ox = Math.random(), oy = Math.random(), now = clock();
+  for (let j = 0; j < k; j++) LED.sparks.push({ t0: now, x: ox, y: oy, vx: Math.random() * 2 - 1, vy: Math.random() * 2 - 1,
+    life: (+P.burstLife || 3) * (0.25 + 0.2 * Math.random()), s: Math.random(), sp: +P.burstSpeed || 1 });
+  if (LED.sparks.length > 200) LED.sparks.splice(0, LED.sparks.length - 200);
+  if (LED.L && LED.L.ledPattern === "sparkle") for (let j = 0; j < k * 3; j++) ledSpark(Math.floor(Math.random() * LED.n), [1, 1, 1], 1);
+  return n;
+}
+// runs with S = the paired scene's view; L = the LED scene's own settings
+function ledCompute(dt, now, L, vis) {
+  const n = LED.n, acc = LED.acc, P = S, M = LED.matrix, cols = LED.cols, rows = LED.rows, mode = P.mode, bright = vis.brightMul;
+  acc.fill(0, 0, n * 3);
+  const A = srgb2lin(hex2rgb(P.colA)), B = srgb2lin(hex2rgb(P.colB)), spread = +P.hueSpread || 0, sat = P.sat == null ? 1 : +P.sat;
+  const colAt = (s, dh) => hueRot([A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, A[2] + (B[2] - A[2]) * s], vis.hue + spread * (s - 0.5) + (dh || 0), sat);
+  const add = (i, c, a) => { if (i < 0 || i >= n || !(a > 0.002)) return; const o = i * 3; acc[o] += c[0] * a; acc[o + 1] += c[1] * a; acc[o + 2] += c[2] * a; };
+  const tOf = i => LED.ring ? i / n : n > 1 ? i / (n - 1) : 0.5;
+  // how far an LED is from the middle (ring: from the top), 0..1 — for meters and shockwaves
+  const distOf = i => M ? Math.min(1, Math.hypot(LED.gx[i] - (cols - 1) / 2, LED.gy[i] - (rows - 1) / 2) / (0.5 * Math.hypot(cols, rows) || 1))
+    : LED.ring ? Math.min(tOf(i), 1 - tOf(i)) * 2 : Math.abs(tOf(i) - 0.5) * 2;
+  // a soft dot at chain position x (0..1, strips and rings) or grid point (x, y) (matrix); w = radius in LEDs
+  const splat = (x, y, w, c, a) => {
+    if (!(a > 0.002)) return;
+    w = Math.max(0.35, w);
+    if (!M) {
+      const ctr = x * (LED.ring ? n : Math.max(1, n - 1)), lo = Math.floor(ctr - 2.5 * w), hi = Math.ceil(ctr + 2.5 * w);
+      for (let j = lo; j <= hi; j++) { const d = (j - ctr) / w; add(LED.ring ? ((j % n) + n) % n : j, c, a * Math.exp(-d * d)); }
+    } else {
+      for (let gy = Math.max(0, Math.floor(y - 2.5 * w)); gy <= Math.min(rows - 1, Math.ceil(y + 2.5 * w)); gy++)
+        for (let gx = Math.max(0, Math.floor(x - 2.5 * w)); gx <= Math.min(cols - 1, Math.ceil(x + 2.5 * w)); gx++) {
+          const i = LED.grid[gy * cols + gx]; if (i < 0) continue;
+          const dx = (gx - x) / w, dy = (gy - y) / w; add(i, c, a * Math.exp(-dx * dx - dy * dy));
+        }
+    }
+  };
+  const pat = L.ledPattern;
+  if (pat === "sparkle") {
+    // glints: random LEDs flare up — more of them with the twinkle route (hi-hats by default) and density
+    LED.spkAcc += dt * n * (0.15 + 1.4 * vis.twinkle + 0.35 * vis.density);
+    while (LED.spkAcc >= 1) { LED.spkAcc -= 1; ledSpark(Math.floor(Math.random() * n), colAt(Math.random()), 0.5 + 0.5 * Math.random()); }
+    const k = Math.exp(-dt * (2.2 + 5 * (1 - Math.min(0.97, vis.trails))));
+    for (let i = 0; i < n; i++) {
+      const v = LED.spk[i]; if (!(v > 0.003)) { LED.spk[i] = 0; continue; }
+      const o = i * 3; acc[o] += LED.spkCol[o] * v * bright; acc[o + 1] += LED.spkCol[o + 1] * v * bright; acc[o + 2] += LED.spkCol[o + 2] * v * bright;
+      LED.spk[i] = v * k;
+    }
+  } else if (pat === "meter") {
+    const stretch = v => clamp01((v - 0.12) / 0.74);
+    const hit = Math.max(E.env.kick, 0.8 * E.env.beat, 0.7 * E.env.snare);
+    const raw = E.live ? 0.4 * stretch(0.65 * E.lv.loud + 0.35 * E.lv.bass) + 0.6 * hit : 0.2 + 0.5 * E.env.beat;
+    const lvl = clamp01(raw * (0.9 + 0.25 * (vis.pulse - 1)));
+    LED.lvl += (lvl - LED.lvl) * (lvl > LED.lvl ? 0.7 : 1 - Math.exp(-dt * 5));
+    LED.pk = Math.max(LED.lvl, LED.pk - dt * 0.35);
+    if (n === 1) add(0, colAt(LED.lvl), LED.lvl * bright);
+    else if (M) {              // a little spectrum: bass on the left … treble on the right
+      const bv = [E.lv.bass, E.lv.bandA, E.lv.mid, E.lv.bandB, E.lv.treble], ev = [E.env.kick, E.env.kick, E.env.snare, E.env.hat, E.env.hat];
+      for (let c = 0; c < cols; c++) {
+        const f = cols > 1 ? c / (cols - 1) * 4 : 0, i0 = Math.min(3, Math.floor(f)), fr = f - i0;
+        const tgt = E.live ? 0.35 * Math.pow(stretch(bv[i0] + (bv[i0 + 1] - bv[i0]) * fr), 1.4) + 0.65 * (ev[i0] + (ev[i0 + 1] - ev[i0]) * fr)
+          : 0.15 + 0.4 * E.env.beat * (0.6 + 0.4 * hash01(c));
+        LED.bars[c % 64] += (tgt - LED.bars[c % 64]) * (tgt > LED.bars[c % 64] ? 0.7 : 1 - Math.exp(-dt * 5));
+        for (let r = 0; r < rows; r++) { const h = (rows - r - 0.5) / rows; if (h <= LED.bars[c % 64]) add(LED.grid[r * cols + c], colAt(h), (0.35 + 0.65 * h) * bright); }
+      }
+    } else for (let i = 0; i < n; i++) {
+      const d = distOf(i);
+      if (d <= LED.lvl) add(i, colAt(d), (0.3 + 0.7 * d) * bright);
+      if (Math.abs(d - LED.pk) < 1.5 / n) add(i, colAt(1), bright);
+    }
+  } else if (pat === "glow") {
+    const base = E.live ? 0.25 + 0.75 * clamp01(E.lv.loud) : 0.5 + 0.3 * E.env.beat;
+    for (let i = 0; i < n; i++) {
+      const t = M ? (LED.gx[i] / Math.max(1, cols - 1) + LED.gy[i] / Math.max(1, rows - 1)) * 0.5 : tOf(i);
+      const s = 0.5 + 0.5 * Math.sin(6.2832 * (t + V.phase * 0.02));
+      const fl = Math.max(0, 1 + vis.twinkle * (hash01(i * 3.7 + Math.floor(now * 12)) - 0.5));
+      add(i, colAt(s), base * fl * (0.85 + 0.3 * (vis.pulse - 1)) * bright * 0.7);
+    }
+  } else {
+    // snow drift: flakes travel the strip the way they move in the paired scene's mode
+    const dens = Math.sqrt(Math.max(200, +P.count || 7000) / 7000);
+    const K = Math.max(1, Math.min(LED_FLAKES, Math.round((M ? Math.sqrt(n) * 1.3 : n * 0.16) * dens * (0.3 + 0.7 * vis.density))));
+    const ph = V.phase, sw = Math.max(cols, rows), turb = (+P.turb || 0) * vis.turbMul;
+    for (let k = 0; k < K; k++) {
+      const s0 = LED.seeds[k * 4], sv = LED.seeds[k * 4 + 1], sc = LED.seeds[k * 4 + 2], sb = LED.seeds[k * 4 + 3];
+      const v = 0.55 + 0.9 * sv, tw = Math.max(0, 1 + vis.twinkle * (hash01(k * 7.13 + Math.floor(now * 14)) - 0.5) * 1.5);
+      const wob = Math.sin(now * (0.6 + sv) + s0 * 40) * 0.5 * turb;            // a little sway, like flakes in turbulence
+      let w = (M ? 0.4 + 0.5 * sb : 0.55 + 0.9 * sb) * (+P.size || 1) * vis.pulse, a = (0.45 + 0.55 * sb) * tw, x, y = 0;
+      if (mode === "ceiling") {                    // toward you: born in the middle, growing as they spread out
+        const d = fract(s0 + ph * v * 0.035);
+        a *= sstep(0, 0.2, d) * (0.35 + 0.9 * d); w *= 0.45 + 1.4 * d;
+        if (M) { const an = sc * 6.2832 + 0.2 * wob; x = (cols - 1) / 2 + Math.cos(an) * d * sw * 0.75; y = (rows - 1) / 2 + Math.sin(an) * d * sw * 0.75; }
+        else x = LED.ring ? fract(0.5 + (sc < 0.5 ? -0.5 : 0.5) * d) : 0.5 + (sc < 0.5 ? -0.5 : 0.5) * d + wob / n;
+      } else if (mode === "vortex") {              // spiral: a quick chase round the strip / a whirl round the middle
+        const an = s0 + ph * v * 0.09 + V.spin * 0.12;
+        if (M) { const rad = (0.15 + 0.85 * sc) * sw * 0.5; x = (cols - 1) / 2 + Math.cos(an * 6.2832) * rad; y = (rows - 1) / 2 + Math.sin(an * 6.2832) * rad; }
+        else x = fract(an);
+        a *= 0.7 + 0.3 * Math.sin(now * 3 + k);
+      } else {                                     // fall: along the strip (or down the matrix), pushed by the wind
+        const d = fract(s0 + ph * v * 0.05);
+        if (M) { y = d * (rows + 3) - 1.5; x = (((sc * cols + V.wind * 0.08 + wob) % cols) + cols) % cols; }
+        else x = fract(d + V.wind * 0.01 + wob / n);
+      }
+      splat(x, y, w, colAt(sc), a * bright);
+    }
+  }
+  // bursts: sparks shooting out from one point
+  for (let j = LED.sparks.length - 1; j >= 0; j--) {
+    const p = LED.sparks[j], f = (now - p.t0) / p.life;
+    if (f >= 1 || f < 0) { LED.sparks.splice(j, 1); continue; }
+    const go = (1 - (1 - f) * (1 - f)) * p.sp, a = (1 - f) * (1 - f) * 1.2 * bright;
+    if (M) splat(p.x * (cols - 1) + p.vx * go * cols * 0.4, p.y * (rows - 1) + p.vy * go * rows * 0.4, 0.8, colAt(p.s), a);
+    else { const x = p.x + p.vx * go * 0.25; splat(LED.ring ? fract(x) : x, 0, 0.8, colAt(p.s), a); }
+  }
+  // shockwave: a band of light running out from the middle while the push envelope decays
+  const pa = Math.min(1.5, vis.push);
+  if (pa > 0.02) {
+    const R = 1 - clamp01(sv("push")), c = colAt(1, 0.04);
+    for (let i = 0; i < n; i++) { const d = (distOf(i) - R) / 0.14; add(i, c, pa * 0.9 * Math.exp(-d * d) * bright); }
+  }
+  // flash (drops by default): the whole strip
+  if (vis.flash > 0.01) { const c = colAt(0); for (let i = 0; i < n; i++) add(i, c, vis.flash * 0.9); }
+  // trails: LEDs fade out instead of snapping off
+  const keep = vis.trails > 0 ? Math.pow(vis.trails, dt * 60) : 0, cur = LED.cur;
+  for (let o = 0; o < n * 3; o++) { const v = acc[o], c = cur[o] * keep; cur[o] = v > c ? v : c; }
+}
+function ledVisuals(dt, now) {
+  ledLayout();
+  const L = S, P = L.ledPair === "self" ? L : viewFor(SCENES.includes(L.ledPair) ? L.ledPair : "snow");
+  LED.L = L; S = P;
+  try {
+    const vis = computeVisuals(dt, ledSpawn);
+    ledCompute(dt, now, L, vis);
+    LED.glowK = Math.max(0.3, Math.min(3, (+P.glow || 0.8) * vis.glowMul / 0.8));
+    return vis;
+  } finally { S = L; }
+}
+function drawLeds() {
+  const n = LED.n, g = LED.gpu, cur = LED.cur, mb = +S.ledBright || 0.8;
+  for (let i = 0; i < n; i++) {           // each channel saturates at full drive (255), like the real chip
+    const o = i * 5, c = i * 3;
+    g[o] = LED.pos[i * 2]; g[o + 1] = LED.pos[i * 2 + 1];
+    g[o + 2] = Math.min(1, cur[c] * mb); g[o + 3] = Math.min(1, cur[c + 1] * mb); g[o + 4] = Math.min(1, cur[c + 2] * mb);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, LED.buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, g, 0, n * 5);
+  const glow = +S.ledGlow || 0, halo = Math.max(1.05, Math.min(1.1 + 4 * glow, MAX_POINT / LED.body));
+  const u = progLed.u; gl.useProgram(progLed.p);
+  gl.uniform1f(u.uPx, LED.body); gl.uniform1f(u.uHalo, halo); gl.uniform1f(u.uGlow, 0.7 * glow * LED.glowK); gl.uniform1f(u.uBody, S.ledBody ? 1 : 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.bindVertexArray(LED.vao); gl.drawArrays(gl.POINTS, 0, n);
 }
 
 const hasFloat = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float");
@@ -3036,32 +3720,46 @@ async function listDevices(selectedId) {
     if (keep) sel.value = keep;
   } catch(e) {}
 }
-$("btnMic").onclick = () => REMOTE ? rcSend({ t: "act", a: "mic" }) : startMic();
-$("btnSys").onclick = () => REMOTE ? rcSend({ t: "act", a: "sys" }) : startSystem();
-$("btnTest").onclick = () => REMOTE ? rcSend({ t: "act", a: "test" }) : startTestBeat();
-$("btnStop").onclick = () => REMOTE ? rcSend({ t: "act", a: "stop" }) : (stopAudio(), setStatus("Audio stopped."));
+$("btnMic").onclick = () => LOCAL_AUDIO ? startMic() : sendAct("mic");
+$("btnSys").onclick = () => LOCAL_AUDIO ? startSystem() : sendAct("sys");
+$("btnTest").onclick = () => LOCAL_AUDIO ? startTestBeat() : sendAct("test");
+$("btnStop").onclick = () => LOCAL_AUDIO ? (stopAudio(), setStatus("Audio stopped.")) : sendAct("stop");
 $("fileIn").onchange = e => { const f = e.target.files[0]; if (f) startFile(f); e.target.value = ""; };
 $("devSel").onchange = () => { if (A.active && A.stream && !$("btnSys").classList.contains("on")) startMic(); };
 if (navigator.mediaDevices?.addEventListener) navigator.mediaDevices.addEventListener("devicechange", () => listDevices());
 
 // live analysis at a fixed 100 Hz, independent of frame rate
 let lastTick = clock(), autoPulseAcc = 0, OFFLINE = false;
+let tlLast = clock();
 function tick() {
-  if (OFFLINE || REMOTE) return;
+  if (OFFLINE) return;
   const now = clock(), dt = Math.min(0.1, Math.max(0.001, now - lastTick)); lastTick = now;
-  E.live = A.active;
-  if (A.active && A.analyser) {
+  const feeder = isFeeder(), following = !feeder && performance.now() - RC.lastFeat < 1000;
+  if (following) {
+    // the source's numbers arrive ~50×/s (onFeat)
+  } else if (A.active && A.analyser) {
+    E.live = true;
     E.sr = A.ctx.sampleRate; E.fft = A.analyser.fftSize;
     A.analyser.getFloatFrequencyData(A.fdata);
     processSpectrum(A.fdata, now, dt);
   } else {
+    E.live = false;
     decayEnvelopes(dt, now);
     for (const k in E.lv) E.lv[k] *= Math.exp(-dt * 2);
-    if (S.bpm > 0) {                                   // auto-pulse: synthetic beats when nothing is connected
+    if (S.bpm > 0 && LOCAL_AUDIO) {                    // auto-pulse: synthetic beats when nothing is connected
       autoPulseAcc += dt * S.bpm / 60;
       if (autoPulseAcc >= 1) { autoPulseAcc -= 1; manualHit(now, 0.85); }
     }
   }
+  if (feeder) {
+    autoShuffleTick();
+    if (performance.now() - RC.lastPeer < 5000) {       // someone is listening: stream the analysis
+      if (now - (RC.featT || 0) >= 0.018) { RC.featT = now; sendFeat(); }
+      if (now - (RC.teleT || 0) >= 0.1) { RC.teleT = now; updateStats(now); rcTelemetry(); }
+    }
+  }
+  const tdt = Math.min(5, Math.max(0, now - tlLast)); tlLast = now;      // the season clock isn't clamped like dt
+  tlAdvance(tdt);
 }
 setInterval(tick, 10);
 function manualHit(now, s) {
@@ -3123,7 +3821,7 @@ function isEv(t) { return EVENT_SOURCES.has(S["r_" + t]); }
 function newEvents(t) {           // how many new events of this target's source since last frame
   const src = S["r_" + t]; if (!EVENT_SOURCES.has(src)) return 0;
   const key = t + ":" + src, c = E.count[src], prev = V.seen[key];
-  V.seen[key] = c; return prev == null ? 0 : c - prev;
+  V.seen[key] = c; return prev == null ? 0 : Math.max(0, Math.min(4, c - prev));
 }
 // computes everything the renderer needs; also used by the offline test harness
 function computeVisuals(dt, spawnFn) {
@@ -3213,7 +3911,7 @@ let statT = 0;
 function drawMeter(now) {
   const W = meter.width, H = meter.height;
   mctx.clearRect(0, 0, W, H);
-  const remoteSpec = REMOTE && RC.tele && RC.tele.spec.length ? RC.tele.spec : null;
+  const remoteSpec = !A.active && RC.tele && performance.now() - RC.teleAt < 2000 && RC.tele.spec.length ? RC.tele.spec : null;
   if ((A.active && A.fdata) || remoteSpec) {
     const n = 72, bw = W / n;
     for (let i = 0; i < n; i++) {
@@ -3241,7 +3939,11 @@ function drawMeter(now) {
     const el = $("lamp_" + k), v = E.env[k];
     el.style.background = `rgba(${LAMP_COL[k]},${0.08 + 0.8 * v})`; el.style.color = v > 0.35 ? "#0b1020" : "#8fa2c7";
   }
-  if (!REMOTE && now - statT > 0.25) {
+  if (isFeeder() || performance.now() - RC.teleAt > 2000) updateStats(now);
+}
+// the stats grid: computed where the audio is analysed and sent to everyone else with the telemetry
+function updateStats(now) {
+  if (now - statT > 0.25) {
     statT = now;
     const bpm = engineBpm();
     $("stBpm").textContent = bpm ? bpm.toFixed(1) + (E.beatPresent ? " BPM" : " · paused") : (A.active ? "listening…" : "—");
@@ -3265,6 +3967,7 @@ function drawMeter(now) {
    RENDER LOOP
    ============================================================ */
 let last = performance.now(), fpsAcc = 0, fpsN = 0, lastVis = null;
+const FPS = { v: 0, acc: 0, n: 0 };
 const modeIdx = { ceiling: 0, fall: 1, vortex: 2 };
 const panel = $("panel");
 
@@ -3436,7 +4139,8 @@ function frame(nowMs) {
   if (OFFLINE) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, Math.max(0.0005, (nowMs - last) / 1000)); last = nowMs;
   const now = clock();
-  const vis = computeVisuals(dt, spawnSurge);
+  const leds = S.scene === "leds";
+  const vis = leds ? ledVisuals(dt, now) : computeVisuals(dt, spawnSurge);
   lastVis = vis;
   updateSurges(now);
   if (+S.autoShuffle > 0 && E.live) {
@@ -3448,10 +4152,11 @@ function frame(nowMs) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.viewport(0, 0, fboW, fboH);
   gl.enable(gl.BLEND);
-  const fade = vis.trails <= 0 ? 1 : 1 - Math.pow(vis.trails, dt * 60);
+  const fade = leds || vis.trails <= 0 ? 1 : 1 - Math.pow(vis.trails, dt * 60);      // LEDs do their own fading
   gl.useProgram(progF.p); gl.uniform1f(progF.u.uFade, fade);
   gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (leds) { drawLeds(); return finishFrame(now, dt, vis); }
 
   gl.blendFunc(gl.ONE, gl.ONE);
   const fire = S.scene === "fire";
@@ -3502,38 +4207,27 @@ function finishFrame(now, dt, vis) {
   gl.viewport(0, 0, canvas.width, canvas.height);
   const c = progC.u; gl.useProgram(progC.p);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fboTex); gl.uniform1i(c.uTex, 0);
-  gl.uniform3fv(c.uBg, hex2rgb(S.bg));
+  const ledSc = S.scene === "leds";
+  gl.uniform3fv(c.uBg, ledSc ? [0, 0, 0] : hex2rgb(S.bg));
   gl.uniform3fv(c.uFlashCol, S.scene === "tree" && SEA.cur ? SEA.cur.light.map(v => v * 0.6) : hex2rgb(S.scene === "fire" ? S.fireMid : S.scene === "leaves" ? S.leafCol2 : S.scene === "rain" ? S.rainCol : S.colA));
   const treeSc = S.scene === "tree";
-  gl.uniform1f(c.uFlash, vis.flash * (treeSc ? 0.35 + 0.65 * (SEA.trip || 0) : 1));
-  gl.uniform1f(c.uExposure, S.bright * (vis.trails > 0 ? (1 - vis.trails * 0.6) : 1));
+  gl.uniform1f(c.uFlash, ledSc ? 0 : vis.flash * (treeSc ? 0.35 + 0.65 * (SEA.trip || 0) : 1));     // LEDs light only themselves
+  gl.uniform1f(c.uExposure, ledSc ? 1.7 : S.bright * (vis.trails > 0 ? (1 - vis.trails * 0.6) : 1));
   gl.uniform2f(c.uFlip, S.flipX ? 1 : 0, S.flipY ? 1 : 0);
   gl.uniform2f(c.uRes, canvas.width, canvas.height);
-  gl.uniform1f(c.uEdge, treeSc ? 0 : S.edgeFade); gl.uniform1f(c.uEdgeHard, S.edgeHard); gl.uniform1f(c.uEdgeRound, S.edgeRound);
-  gl.uniform1f(c.uEdgeInset, treeSc ? 0 : S.edgeInset); gl.uniform1f(c.uEdgeOval, S.edgeShape === "oval" ? 1 : 0);
+  gl.uniform1f(c.uEdge, treeSc || ledSc ? 0 : S.edgeFade); gl.uniform1f(c.uEdgeHard, S.edgeHard); gl.uniform1f(c.uEdgeRound, S.edgeRound);
+  gl.uniform1f(c.uEdgeInset, treeSc || ledSc ? 0 : S.edgeInset); gl.uniform1f(c.uEdgeOval, S.edgeShape === "oval" ? 1 : 0);
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  const peer = performance.now() - RC.lastPeer < 5000;
-  if (!panel.classList.contains("hidden") || peer) drawMeter(now);
-  if (peer && now - (RC.lastTele || 0) > 0.1) { RC.lastTele = now; rcTelemetry(); }
-  tlAdvance(dt);
+  if (!panel.classList.contains("hidden")) drawMeter(now);
   if ((TL.uiT = (TL.uiT || 0) + dt) > 0.25 && S.scene === "tree") { TL.uiT = 0; tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: SEA.cur ? SEA.cur.temp : null }); }
-  if (S.showFps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $("fps").textContent = Math.round(fpsN / fpsAcc) + " fps · " + (S.count|0) + " flakes"; fpsAcc = 0; fpsN = 0; } }
+  FPS.acc += dt; FPS.n++; if (FPS.acc > 1) { FPS.v = FPS.n / FPS.acc; FPS.acc = 0; FPS.n = 0; }
+  if (S.showFps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $("fps").textContent = Math.round(fpsN / fpsAcc) + " fps · " + (ledSc ? (S.ledCount | 0) + " LEDs" : (S.count|0) + " flakes"); fpsAcc = 0; fpsN = 0; } }
   requestAnimationFrame(frame);
 }
-// Browsers pause requestAnimationFrame in hidden tabs (e.g. when the control panel is opened as another
-// tab of the same window), which would freeze audio analysis and the telemetry sent to remotes.
-// While hidden, keep analysing on a timer (no drawing). Tabs that are playing or capturing audio are
-// exempt from timer throttling, so this keeps running at ~20 Hz.
-function hiddenTick() {
-  if (OFFLINE || !document.hidden) return;
-  const nowMs = performance.now();
-  const dt = Math.min(0.1, Math.max(0.0005, (nowMs - last) / 1000)); last = nowMs;
-  lastVis = computeVisuals(dt, () => {});
-  tlAdvance(dt);
-  const now = clock();
-  if (performance.now() - RC.lastPeer < 5000 && now - (RC.lastTele || 0) > 0.1) { RC.lastTele = now; drawMeter(now); rcTelemetry(); }
-}
+// Browsers pause requestAnimationFrame in hidden tabs (e.g. the source tab behind other windows). Tabs that
+// are playing or capturing audio are exempt from timer throttling, so tick() keeps running there.
+// (analysis, the season clock and telemetry run from tick(), so they keep going in hidden tabs too)
 
 /* ============================================================
    OFFLINE ANALYSIS (used for testing): runs an audio buffer through the exact
@@ -3597,7 +4291,7 @@ addEventListener("keydown", e => {
   if ((e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") || e.target.tagName === "TEXTAREA") return;
   if (e.target.tagName === "SELECT") return;
   const k = e.key.toLowerCase();
-  if (REMOTE) { if (k === " ") { e.preventDefault(); rcSend({ t: "act", a: "tap" }); } else if (k === "f") rcSend({ t: "act", a: "full" }); else if (k === "h") rcSend({ t: "act", a: "panel" }); return; }
+  if (REMOTE) { if (k === " ") { e.preventDefault(); SOURCE ? manualHit(clock(), 1) : sendAct("tap"); } else if (k === "f") sendAct("full", null, "displays"); else if (k === "h") sendAct("panel", null, "displays"); return; }
   if (k === "h") panel.classList.toggle("hidden");
   else if (k === "f") toggleFullscreen();
   else if (k === " ") { e.preventDefault(); manualHit(clock(), 1); }
@@ -3621,25 +4315,35 @@ $("btnRemote").onclick = () => {
   const base = location.href.split("#")[0];
   let html = "";
   if (RC.server && RC.info) {
-    html = `<p><b>Your phone (same Wi-Fi):</b> open this link or scan the code</p><div id="rcUrls">${RC.info.lan.map(u => `<div><a href="${u}" target="_blank">${u}</a></div>`).join("") || "<i>No network address found</i>"}</div><div id="rcQr"></div>`;
+    const lan = RC.info.lan || [], ctl = lan.map(u => u + "#remote"), src = `http://localhost:${RC.info.port || location.port}/#source`;
+    html = `<p><b>Your phone (same Wi-Fi):</b> open this link or scan the code</p><div id="rcUrls">${ctl.map(u => `<div><a href="${u}" target="_blank">${u}</a></div>`).join("") || "<i>No network address found</i>"}</div><div id="rcQr"></div>` +
+      `<p><b>More screens:</b> open <code>${lan[0] || location.origin + "/"}</code> on each (add <code>#scene=leds&amp;name=Porch</code> to pick its scene and name). The control panel lists them all and sets each one's scene.</p>` +
+      `<p><b>Audio source:</b> on the computer running the server open <a href="${src}" target="_blank">${src}</a> — it listens to the mic and feeds every screen.</p>`;
+    RC.qr = ctl[0];
   } else {
     html = `<p><b>Your phone (same Wi-Fi):</b> run the included <code>snowfall_server.py</code> on this computer (<code>python3 snowfall_server.py</code>), open the address it prints for this computer, then click 📱 Remote again for the phone link and QR code.</p>`;
   }
   $("rcPhone").innerHTML = html;
   $("remoteModal").classList.add("show");
   if (RC.server && RC.info && RC.info.lan.length) {
-    try { const q = qrcode(0, "M"); q.addData(RC.info.lan[0]); q.make(); $("rcQr").innerHTML = q.createSvgTag({ cellSize: 5, margin: 2 }); } catch (e) {}
+    try { const q = qrcode(0, "M"); q.addData(RC.qr || RC.info.lan[0]); q.make(); $("rcQr").innerHTML = q.createSvgTag({ cellSize: 5, margin: 2 }); } catch (e) {}
   }
 };
 $("btnOpenRemote").onclick = () => { const w = window.open(location.href.split("#")[0] + "#remote", "snowRemote", "width=440,height=900"); if (!w) toast("Pop-up blocked — open this page with #remote at the end of the address"); };
 $("btnCloseModal").onclick = () => $("remoteModal").classList.remove("show");
 if (REMOTE) {
-  const loop = () => { drawMeter(clock()); requestAnimationFrame(loop); };
+  // the control panel runs the effect mapping for the scene being edited, so its pulse meters are live
+  let lastC = performance.now();
+  const loop = t => {
+    const dt = Math.min(0.1, Math.max(0.0005, (t - lastC) / 1000)); lastC = t;
+    lastVis = computeVisuals(dt, () => 0);
+    drawMeter(clock()); requestAnimationFrame(loop);
+  };
   requestAnimationFrame(loop);
+  if (SOURCE) listDevices();
 } else {
   listDevices();
   requestAnimationFrame(frame);
-  setInterval(hiddenTick, 50);
 }
 </script>
 <script>/* qrcode-generator 1.4.4 — (c) Kazuhiko Arase, MIT license — used for the phone-remote QR code */
