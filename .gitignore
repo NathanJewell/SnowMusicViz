@@ -5,3 +5,5 @@ __pycache__/
 snowfall_state.json
 snowfall_state.json.tmp
 latency_log.jsonl
+.claude/
+backup/
