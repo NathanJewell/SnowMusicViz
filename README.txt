@@ -60,6 +60,14 @@ Seasons tree (🌳):
   through wind and falling leaves and rain (first third) into ever-heavier snow (last two thirds)
   over a set period ("Sun → winter over"). It starts realistic and turns dreamlike near the end
   (aurora, stars, iridescent frost and snow, stronger music reaction).
+  In the last third it gets weird: brief glitches at first (about one every 25 s), then more and longer ones,
+  until in the last quarter they run all the time and it ends as a trip rather than a view: liquid warping,
+  chromatic split, kaleidoscope, hue drift and neon colour remaps, ghost trails, neon bark and needles, plasma
+  skies, contour lines over the land, the old autumn tree flashing back, and the Snowfall scene's crystal flakes
+  (ceiling / vortex, in neon) taking over from the snow. The pine changes shape every few seconds (twisting,
+  stretching, writhing, splitting into tiers, pulses running up the crown) and the snow cover, snowline and frost
+  come and go in seconds. These are paced in real seconds, not by "Sun → winter over", so a long period still
+  gets fast changes at the end, and every display showing the tree glitches together.
   The transition bar scrubs the timeline; the status bar shows time through the period and the
   valley temperature.
   It starts as a golden broadleaf: as it drops its leaves its twigs pull in, and in the autumn rain its
