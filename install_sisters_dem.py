@@ -34,42 +34,47 @@ DEM_BRANCH = """  if (uDemOn > 0.5) {
       float elev = mix(900.0, 3300.0, (dA.g * 255.0 - 1.0) / 254.0);
       float e = (elev - 1100.0) / 2057.0;                                                     // 0 Bend … 1 South Sister summit
       vec2 nn = dB.rg * 2.0 - 1.0; vec3 n = vec3(nn, sqrt(max(0.0, 1.0 - dot(nn, nn))));
-      float ws = mix(0.015, 0.12, uDream);
-      float sunlit = smoothstep(0.35 - ws, 0.65 + ws, dC.r);                                    // ray-traced cast shadow
+      float ws = mix(0.006, 0.07, uDream);                                                 // narrow = crisp cartoon edges
+      float sunlit = smoothstep(0.47 - ws, 0.53 + ws, dC.r);                                    // ray-traced cast shadow
       float crest = dC.g * 2.0 - 1.0, bowl = dC.b * 2.0 - 1.0;                                // >0 convex crest, <0 gully / bowl
       float nl = dot(n, uDemLight), lam = mix(min(nl, 0.12), nl, sunlit);
       float b01 = 0.55 * smoothstep(0.24 - ws, 0.24 + ws, lam) + 0.45 * smoothstep(0.58 - ws, 0.58 + ws, lam);   // three flat tones
-      vec3 tone = mix(vec3(0.50, 0.54, 0.80), vec3(1.0), b01) * (0.58 + 0.42 * b01);          // cool, blue-violet shadows
+      vec3 tone = mix(vec3(0.44, 0.46, 0.84), vec3(1.04, 1.0, 0.94), b01) * (0.55 + 0.45 * b01);          // cool, blue-violet shadows
       float ao = clamp(0.88 + 0.3 * bowl + 0.12 * crest, 0.6, 1.12);                          // bowls and gullies hold shade
       float grain = vn(vec2(mx * 160.0, uv.y * 90.0));
       float tl = smoothstep(0.4, 0.44, e + (grain - 0.5) * 0.06);                             // treeline ≈ 2000 m
-      vec3 forest = mix(vec3(0.09, 0.17, 0.15), uGround * 0.45, 0.3) * (0.85 + 0.3 * vn(vec2(mx * 300.0, uv.y * 220.0)));
+      vec3 forest = mix(vec3(0.07, 0.20, 0.15), uGround * 0.45, 0.25) * (0.94 + 0.12 * vn(vec2(mx * 300.0, uv.y * 220.0)));
       float strata = vn(vec2(elev * 0.045, mx * 2.5)) * 0.6 + vn(vec2(elev * 0.12, mx * 9.0)) * 0.4;   // lava-flow layering
-      vec3 rock = mix(vec3(0.40, 0.33, 0.34), vec3(0.33, 0.33, 0.38), smoothstep(0.75, 0.95, e)) * (0.86 + 0.28 * strata);
+      vec3 rock = mix(vec3(0.47, 0.32, 0.31), vec3(0.35, 0.33, 0.43), smoothstep(0.75, 0.95, e)) * (0.94 + 0.12 * strata);
       vec3 base = mix(forest, rock, tl) * tone * ao;
       base += rock * 0.18 * smoothstep(0.1, 0.5, crest) * b01 * tl;                           // sunlit rock ribs
       // snow: lies deepest in gullies, is scoured off crests and steep faces, gets patchy through the trees
       float streak = fbm(vec2(mx * 38.0, uv.y * 5.0));
-      float depth = bandAt(e) * mix(0.55, 1.0, tl) + (n.y - 0.78) * 0.6 + (streak - 0.5) * 0.35
-                  - crest * 0.28 - bowl * 0.12 + (grain - 0.5) * 0.1;
-      float snow = smoothstep(0.5 - 0.4 * ws, 0.52 + 0.4 * ws, depth);
+      float depth = bandAt(e) * mix(0.55, 1.0, tl) + (n.y - 0.78) * 0.6 + (streak - 0.5) * 0.25
+                  - crest * 0.28 - bowl * 0.12 + (grain - 0.5) * 0.05;
+      float snow = smoothstep(0.505 - 0.2 * ws, 0.515 + 0.2 * ws, depth);
       snow *= mix(smoothstep(0.3, 0.6, vn(vec2(mx * 420.0, uv.y * 300.0)) + 0.4 * snow * bandAt(e)), 1.0, tl);
       vec3 snowLit = mix(vec3(1.0, 1.02, 1.08), uSunCol, 0.2 * uSun) * 1.1;
       vec3 snowMid = vec3(0.80, 0.85, 1.0), snowSh = vec3(0.50, 0.58, 0.88) * mix(1.0, 0.85, 1.0 - sunlit);
       vec3 sc = mix(mix(snowSh, snowMid, smoothstep(0.0, 0.55, b01)), snowLit, smoothstep(0.55, 1.0, b01));
       sc *= mix(vec3(0.78, 0.84, 1.0), vec3(1.0), clamp(0.55 + bowl * 0.8 + crest * 0.5, 0.0, 1.0));   // blue gullies
-      sc *= 1.0 - 0.07 * vn(vec2(mx * 240.0, uv.y * 16.0)) * (1.0 - b01);                     // wind flutings down the slope
+      sc *= 1.0 - 0.03 * vn(vec2(mx * 240.0, uv.y * 16.0)) * (1.0 - b01);                     // wind flutings down the slope
       sc += snowLit * 0.16 * smoothstep(0.12, 0.45, crest) * b01;                             // bright wind-carved crests
       float glint = step(0.996, h21(floor(gl_FragCoord.xy * 0.5))) * (0.5 + 0.5 * sin(uTime * 2.5 + h21(floor(gl_FragCoord.xy * 0.5) + 3.0) * 40.0));
       sc += glint * 0.5 * b01 * uSun;                                                         // sparkle on the sunny snow
       vec3 mcol = mix(base, sc * mix(1.0, ao, 0.5), snow);
       float edge = 1.0 - smoothstep(0.0, 1.5 * fwidth(depth) + 1e-4, abs(depth - 0.51));
-      mcol *= 1.0 - 0.22 * edge * tl;                                                         // inked snowline
+      mcol *= 1.0 - 0.38 * edge * tl;                                                         // inked snowline
+      float crestInk = 1.0 - smoothstep(0.0, 1.3 * fwidth(crest) + 1e-4, abs(crest - 0.62));
+      mcol *= 1.0 - 0.3 * crestInk * tl;                                                    // pen strokes along the sharpest crests
       mcol += uSunCol * 0.15 * uSun * snow * b01 * smoothstep(0.3, 1.0, e);                  // alpenglow on the lit snowfields
       float hz2 = 1.0 - exp(-km / 55.0);                                                      // farther ridges fade into the sky
-      mcol = mix(mcol, uSkyHor, clamp(0.04 + 0.32 * hz2 + 0.15 * uFog - 0.06 * snow - 0.1 * snow * uFog, 0.0, 0.85)   /* snowfields cut through storm haze */);
+      mcol = mix(mcol, uSkyHor, clamp(0.04 + 0.26 * hz2 + 0.15 * uFog - 0.06 * snow - 0.1 * snow * uFog, 0.0, 0.85)   /* snowfields cut through storm haze */);
       vec3 inkC = mix(mcol * 0.3, uSkyTop * 0.35, 0.25);
-      mcol = mix(mcol, inkC, dB.b * (0.95 - 0.35 * hz2) * (1.0 - 0.35 * uDream));               // storybook ink lines
+      vec2 tx = 1.0 / vec2(textureSize(uDemB, 0));
+      float inkW = max(dB.b, 0.8 * max(max(texture(uDemB, tc + vec2(0.0, tx.y)).b, texture(uDemB, tc - vec2(0.0, tx.y)).b),
+                                       max(texture(uDemB, tc + vec2(tx.x, 0.0)).b, texture(uDemB, tc - vec2(tx.x, 0.0)).b)));
+      mcol = mix(mcol, inkC, min(1.0, inkW * 1.15) * (1.0 - 0.3 * hz2) * (1.0 - 0.35 * uDream));   // bold storybook outlines
       col = mix(col, mcol, inM);
     }
 """
