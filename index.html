@@ -2336,6 +2336,33 @@ void main() {
     float sheen = smoothstep(0.55, 1.0, vn(vec2(g.x * 0.6, mid))) * (0.08 + 0.1 * ogee);   // varnish
     w = w * shade * mix(vec3(1.0), uRoom, 0.25) + uRoom * sheen;
     w *= 0.55 + 0.45 * smoothstep(-1.0, 0.2, -p.y);                        // the lamp is low in the room
+    // cabin wear, laid over the wood without touching its grain or moulding: varnish gone dark and patchy
+    // with age and woodsmoke, grime packed into the joints and the putty line, the sharp edges rubbed back
+    // to paler wood, dings, scratches along the grain, water rings and grey weathering on the sill
+    float aged = vn(vec2(g.x * 2.2, g.y * 9.0)) * 0.6 + vn(g * vec2(11.0, 30.0)) * 0.4;
+    w *= 0.58 + 0.2 * aged;
+    w = mix(w, vec3(dot(w, vec3(0.3, 0.5, 0.2))) * vec3(1.0, 0.9, 0.78), 0.22);
+    float dirtN = 0.55 + 0.45 * vn(p * 40.0);
+    float grime = exp(-t * 55.0) * 0.55;                                        // against the glass
+    grime += !bar && !sill ? exp(-abs(eX - eT) * 0.7071 * 160.0) * 0.6 : 0.0;   // mitres
+    grime += !bar && eX < F ? exp(-abs(eB - FB) * 140.0) * 0.7 : 0.0;          // sill/stile joints
+    grime += bar ? exp(-abs(dOut) * 120.0) * 0.6 : 0.0;                         // bars into the frame
+    grime += bar && !vert ? exp(-abs(abs(abs(p.x) - mx) - mw) * 140.0) * 0.6 : 0.0;
+    w *= 1.0 - clamp(grime * dirtN, 0.0, 0.75);
+    float wear = smoothstep(0.75, 1.0, ogee) * smoothstep(0.45, 0.75, vn(vec2(g.x * 6.0, mid * 3.1)));
+    w = mix(w, vec3(0.42, 0.29, 0.17) * shade * mix(vec3(1.0), uRoom, 0.25) * 0.75, wear * 0.55);
+    float ding = step(0.9965, h21(floor(g * vec2(70.0, 90.0)))) + 0.6 * step(0.999, h21(floor(g * vec2(23.0, 31.0)) + 5.0));
+    float scratch = smoothstep(0.985, 1.0, vn(vec2(g.x * 2.5, g.y * 700.0))) * step(0.5, vn(vec2(g.x * 4.0, mid)));
+    w *= 1.0 - 0.45 * clamp(ding, 0.0, 1.0) - 0.3 * scratch;
+    if (sill) {
+      vec2 rc = p * vec2(4.0, 9.0); vec2 rid = floor(rc);
+      vec2 rf = fract(rc) - 0.5 - (vec2(h21(rid + 1.7), h21(rid + 8.3)) - 0.5) * 0.4;
+      float rr = length(rf * vec2(0.5, 1.0)) - 0.1 - 0.12 * h21(rid + 4.4);
+      float ring = smoothstep(0.03, 0.0, abs(rr)) * step(0.7, h21(rid + 2.9)) * (0.4 + 0.6 * vn(p * 90.0));
+      float gray = smoothstep(0.03, 0.0, (-1.0 + FB) - p.y) * exp(-t * 18.0) * (0.5 + 0.5 * vn(vec2(p.x * 12.0, p.y * 80.0)));
+      w = mix(w, vec3(dot(w, vec3(0.33))) * vec3(0.95, 0.95, 0.92) * 1.1, gray * 0.6);   // weathered by condensation
+      w *= 1.0 - 0.35 * ring;
+    }
     col = w * wood; a = wood;
   }
   float glass = 1.0 - wood;
@@ -2363,6 +2390,24 @@ void main() {
     float fogA = 0.03 + 0.07 * uFrost;
     // stack the glass layers (premultiplied "over"): condensation, drops, frost, snow
     vec4 L = vec4(vec3(0.8, 0.85, 0.9) * fogA, fogA);
+    // years of cabin grime on the glass: a smoky film (heavier up high, where woodsmoke rises), dust
+    // banked into the pane edges and corners, greasy hand smudges, dried drip streaks running down from
+    // the top of each pane, fly specks
+    float dn = vn(p * 9.0) * 0.6 + vn(p * 31.0) * 0.4;
+    float haze = 0.09 + 0.07 * dn + 0.07 * smoothstep(-0.3, 1.0, p.y);
+    float edgeDirt = exp(-max(de, 0.0) * 22.0) * (0.5 + 0.7 * dn);
+    vec2 sm = p * vec2(2.2, 2.8), sid = floor(sm);
+    vec2 sf = fract(sm) - 0.5 - (vec2(h21(sid + 0.7), h21(sid + 7.1)) - 0.5) * 0.5;
+    float smudge = smoothstep(0.3, 0.04, length(sf * vec2(1.0, 1.35))) * step(0.6, h21(sid + 3.3)) * (0.4 + 0.6 * vn(p * 70.0));
+    float paneTop = (abs(p.x) > mx && !upper) ? my - mh : 1.0 - F;
+    float fromTop = paneTop - p.y;
+    float sx = p.x * 55.0 + (vn(vec2(p.x * 20.0, p.y * 6.0)) - 0.5) * 0.8, sc0 = floor(sx), sh = h21(vec2(sc0, 2.0));
+    float streak = step(0.78, sh) * smoothstep(0.22, 0.05, abs(fract(sx) - 0.5))
+                 * smoothstep(0.15 + 0.6 * h21(vec2(sc0, 5.0)), 0.05, fromTop) * step(0.0, fromTop) * (0.5 + 0.5 * vn(p * vec2(40.0, 6.0)));
+    float speck = step(0.996, h21(floor(p * 320.0))) * smoothstep(0.55, 0.85, vn(p * 3.5 + 11.0));
+    float gA = clamp(haze + edgeDirt * 0.4 + smudge * 0.14 + streak * 0.18 + speck * 0.55, 0.0, 0.8);
+    vec3 gc = vec3(0.19, 0.16, 0.11) + uOut * (0.08 + 0.18 * smudge + 0.1 * streak);   // smudges scatter the daylight
+    L = vec4(gc * gA, gA) + L * (1.0 - gA);
     float dA = drop * 0.35;  L = vec4((uOut * 0.6 + 0.3) * dA, dA) + L * (1.0 - dA);
     float fA = frost * 0.6; L = vec4(fc * fA, fA) + L * (1.0 - fA);
     L = vec4(sc * snow, snow) + L * (1.0 - snow);
