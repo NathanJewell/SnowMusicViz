@@ -1545,6 +1545,7 @@ precision highp float;
 layout(location=0) in vec4 aSeedIn;
 layout(location=1) in vec4 aSeed2In;
 uniform float uPhase, uWindPhase, uTime, uAspect, uResY, uMaxPoint;
+uniform float uPhaseV, uWindV;   // how fast uPhase and uWindPhase are running (per second), so rain can point along its motion
 uniform int uMode;
 uniform float uSize, uSizeVar, uTurb, uRotPhase, uDof;
 uniform float uPulse, uBrightMul, uPush, uTwinkle, uDensity, uLean, uFireW;
@@ -1596,12 +1597,12 @@ float surgeMask() {
   }
   return m;
 }
-vec3 gustAt(float u, float v) {   // u, v: position across / up the field, −1..1 → (push so far, lift, push velocity)
+vec3 gustAt(float u, float v, float ago) {   // u, v: position across / up the field, −1..1; ago: seconds before now → (push so far, lift, push velocity)
   vec3 g = vec3(0.0);
   for (int i = 0; i < ${GUST_MAX}; i++) {
     if (i >= uGustN) break;
     vec4 a = uGustA[i], b = uGustB[i];
-    float tau = a.x - (a.y * u + 1.2 + 0.22 * sin(v * 2.3 + a.w * 7.0) + 0.1 * sin(v * 5.1 + a.w * 3.0)) / a.z;   // a ragged, curved front
+    float tau = a.x - ago - (a.y * u + 1.2 + 0.22 * sin(v * 2.3 + a.w * 7.0) + 0.1 * sin(v * 5.1 + a.w * 3.0)) / a.z;   // a ragged, curved front
     if (tau > 0.0) { float r = tau / a.w, e = exp(-r); g += vec3(b.x * (1.0 - (1.0 + r) * e), b.y * r * e, b.x * r * e / a.w); }
   }
   return g;
@@ -1611,6 +1612,56 @@ float vnoise(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
              mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+vec2 swayAt(float t) {
+  return vec2(
+    sin(t * (0.5 + aSeed2.y) + aSeed2.w * 6.283) + 0.5 * sin(t * 1.7 * (0.6 + aSeed.w) + aSeed.x * 9.0),
+    cos(t * (0.4 + aSeed.w * 0.8) + aSeed2.z * 6.283)
+  ) * uTurb * mix(1.0, 0.12, uRain);
+}
+// where a particle is on screen (ndc) at the given phases and time, for the wall (uMode 1), ceiling and vortex fields;
+// ago: how many seconds before now that is (for the gust fronts). Also gives its gust state and, coming toward you, its distance.
+vec2 placeAt(float ph, float wph, float t, float ago, out vec3 gst, out float dist) {
+  float spd = 0.75 + 0.5 * aSeed2.y;
+  vec2 sway = swayAt(t);
+  gst = vec3(0.0); dist = 1.0;
+  if (uMode == 1) {
+    float sc = mix(0.3, 1.0, aSeed.z);
+    float w = uFieldR > 0.0 ? uFieldR : uAspect + 0.25, hh = uFieldR > 0.0 ? uFieldR : 1.2;
+    float y = hh - fract(aSeed.y + ph * 0.12 * spd * sc * 1.2 / hh) * 2.0 * hh;
+    float x = aSeed.x * 2.0 * w - w + wph * 0.12 * spd * sc * windK();
+    x = mod(x + w, 2.0 * w) - w;
+    if (uGustN > 0) {
+      gst = gustAt(x / w, y / hh, ago) * windK();
+      x = mod(x + gst.x * 0.12 * spd * sc + w, 2.0 * w) - w;
+      y += gst.y * sc * 0.3 * mix(0.4, 1.4, uLeaf) * mix(1.0, 0.1, uRain);
+    }
+    x += sway.x * 0.06 * sc; y += sway.y * 0.02 * sc;
+    if (uLeaf > 0.5) {
+      // falling-leaf pendulum: swing side to side, lifting a little at each end of the swing
+      float sp = t * (0.7 + 0.6 * aSeed2.y) + aSeed2.w * 6.2831;
+      x += sin(sp) * 0.11 * sc * uLeafSwing;
+      y += (1.0 - abs(cos(sp))) * 0.035 * sc * uLeafSwing;
+    }
+    vec2 p = vec2(x, y);
+    p *= 1.0 + uPush * 0.12 * sc;
+    return vec2(p.x / uAspect, p.y);
+  }
+  float zf = fract(aSeed.z + ph * 0.05 * spd);
+  dist = mix(3.2, 0.06, zf);
+  vec2 xy = (aSeed.xy * 2.0 - 1.0) * 2.2;
+  xy += vec2(wph * 0.08 * spd * windK(), 0.0);
+  xy = mod(xy + 2.2, 4.4) - 2.2;
+  if (uGustN > 0) { gst = gustAt(xy.x / 2.2, xy.y / 2.2, ago) * windK(); xy.x = mod(xy.x + gst.x * 0.08 * spd + 2.2, 4.4) - 2.2; }
+  xy += sway * 0.12;
+  if (uMode == 2) {
+    float ang = (3.2 - dist) * 0.9;
+    xy *= 0.55 + 0.45 * smoothstep(0.0, 1.5, length(xy));
+    float ca = cos(ang), sa = sin(ang); xy = mat2(ca, sa, -sa, ca) * xy;
+  }
+  vec2 proj = xy * 0.55 / dist;
+  proj *= 1.0 + uPush * 0.3;
+  return vec2(proj.x / uAspect, proj.y);
 }
 void main() {
   aSeed = aSeedIn; aSeed2 = aSeed2In;
@@ -1627,10 +1678,8 @@ void main() {
   vec2 ndc; float px; float alpha; float blur;
   float sizeR = 1.0 - uSizeVar + uSizeVar * (0.35 + 1.3 * aSeed2.x * aSeed2.x);
   float spd = 0.75 + 0.5 * aSeed2.y;
-  vec2 sway = vec2(
-    sin(t * (0.5 + aSeed2.y) + aSeed2.w * 6.283) + 0.5 * sin(t * 1.7 * (0.6 + aSeed.w) + aSeed.x * 9.0),
-    cos(t * (0.4 + aSeed.w * 0.8) + aSeed2.z * 6.283)
-  ) * uTurb * mix(1.0, 0.12, uRain);
+  vec2 sway = swayAt(t);
+  float dist;
 
   if (uMode == 3) {
     // yule log embers: rise from the logs, drift and cool as they go
@@ -1645,48 +1694,14 @@ void main() {
     blur = 0.0;
     heat = life;
   } else if (uMode == 1) {
-    float depth = aSeed.z;
-    float sc = mix(0.3, 1.0, depth);
-    float w = uFieldR > 0.0 ? uFieldR : uAspect + 0.25, hh = uFieldR > 0.0 ? uFieldR : 1.2;
-    float y = hh - fract(aSeed.y + uPhase * 0.12 * spd * sc * 1.2 / hh) * 2.0 * hh;
-    float x = aSeed.x * 2.0 * w - w + uWindPhase * 0.12 * spd * sc * windK();
-    x = mod(x + w, 2.0 * w) - w;
-    if (uGustN > 0) {
-      gst = gustAt(x / w, y / hh) * windK();
-      x = mod(x + gst.x * 0.12 * spd * sc + w, 2.0 * w) - w;
-      y += gst.y * sc * 0.3 * mix(0.4, 1.4, uLeaf) * mix(1.0, 0.1, uRain);
-    }
-    x += sway.x * 0.06 * sc; y += sway.y * 0.02 * sc;
-    if (uLeaf > 0.5) {
-      // falling-leaf pendulum: swing side to side, lifting a little at each end of the swing
-      float sp = t * (0.7 + 0.6 * aSeed2.y) + aSeed2.w * 6.2831;
-      x += sin(sp) * 0.11 * sc * uLeafSwing;
-      y += (1.0 - abs(cos(sp))) * 0.035 * sc * uLeafSwing;
-    }
-    vec2 p = vec2(x, y);
-    p *= 1.0 + uPush * 0.12 * sc;
-    ndc = vec2(p.x / uAspect, p.y);
+    ndc = placeAt(uPhase, uWindPhase, t, 0.0, gst, dist);
+    float depth = aSeed.z, sc = mix(0.3, 1.0, depth);
     px = uSize * uResY * 0.022 * sc * sizeR;
     alpha = mix(0.3, 1.0, depth);
     if (uDepthWin.y > 0.0) alpha *= step(uDepthWin.x, depth) * step(depth, uDepthWin.y);
     blur = uDof * abs(depth - 0.45) * 1.6;
   } else {
-    float zf = fract(aSeed.z + uPhase * 0.05 * spd);
-    float dist = mix(3.2, 0.06, zf);
-    vec2 xy = (aSeed.xy * 2.0 - 1.0) * 2.2;
-    xy += vec2(uWindPhase * 0.08 * spd * windK(), 0.0);
-    xy = mod(xy + 2.2, 4.4) - 2.2;
-    if (uGustN > 0) { gst = gustAt(xy.x / 2.2, xy.y / 2.2) * windK(); xy.x = mod(xy.x + gst.x * 0.08 * spd + 2.2, 4.4) - 2.2; }
-    xy += sway * 0.12;
-    float ang = 0.0;
-    if (uMode == 2) {
-      ang += (3.2 - dist) * 0.9;
-      xy *= 0.55 + 0.45 * smoothstep(0.0, 1.5, length(xy));
-    }
-    if (uMode == 2) { float ca = cos(ang), sa = sin(ang); xy = mat2(ca, sa, -sa, ca) * xy; }
-    vec2 proj = xy * 0.55 / dist;
-    proj *= 1.0 + uPush * 0.3;
-    ndc = vec2(proj.x / uAspect, proj.y);
+    ndc = placeAt(uPhase, uWindPhase, t, 0.0, gst, dist);
     px = uSize * uResY * 0.0085 * sizeR / dist;
     alpha = smoothstep(3.2, 2.3, dist) * smoothstep(0.06, 0.32, dist);
     blur = uDof * clamp(abs(dist - 1.2) * 0.55, 0.0, 1.0);
@@ -1722,8 +1737,16 @@ void main() {
   // leaves tilt with their swing, like a real falling leaf rocking under its stem
   if (uLeaf > 0.5) vRot += 0.55 * uLeafSwing * cos(t * (0.7 + 0.6 * aSeed2.y) + aSeed2.w * 6.2831);
   vFlip = leafFlip(t, aSeed.w, aSeed2.x);
-  // rain streaks: slanted by the wind when falling, pointing out from the centre when coming toward you
-  if (uRain > 0.5) vRot = uMode == 1 ? -uLean * 0.35 - clamp(gst.z * 0.25, -0.5, 0.5) : atan(ndc.x * uAspect, ndc.y);
+  // rain streaks lie along the drop's actual motion on screen (wind, gusts, sway, the fall, the rush toward you):
+  // where it was a moment ago → where it is now, head first. The sprite's head is at +y in point-sprite space (y down)
+  if (uRain > 0.5) {
+    const float AGO = 0.02;
+    vec3 g0; float d0;
+    vec2 mv = (ndc - placeAt(uPhase - uPhaseV * AGO, uWindPhase - uWindV * AGO, t - AGO, AGO, g0, d0)) * vec2(uAspect, 1.0);
+    // standing still, or wrapped round the field edge in between: straight down on a wall, outward toward you
+    if (dot(mv, mv) < 1e-12 || dot(mv, mv) > 1.0) mv = uMode == 1 ? vec2(0.0, -1.0) : ndc * vec2(uAspect, 1.0);
+    vRot = atan(-mv.x, -mv.y);
+  }
   vStyle = vec3(aSeed2.x * 0.37 + aSeed.w * 0.63, fract(aSeed2.w * 7.13), fract(aSeed2.z * 3.71));
   vBlur = blur; vPx = px;
   gl_PointSize = px;
@@ -4441,7 +4464,8 @@ function computeVisuals(dt, spawnFn) {
   o.rainDens = spell(7, 1.9); o.leafDens = spell(11, 1.6);
   const a = amt("speed"), v = sv("speed");
   o.surge = isEv("speed") ? 1 + 6 * a * v : Math.max(0.05, 1 - a + a * (0.2 + 1.6 * v));
-  V.phase += dt * speedB * o.surge;
+  o.phaseRate = speedB * o.surge;                                 // how fast the fall runs (rain points along its motion)
+  V.phase += dt * o.phaseRate;
   o.push = rv("push");
   o.pulse = 1 + 0.9 * rv("size");
   o.spinRate = S.rot * 1 + 9 * rv("spin");                     // flake self-rotation (rad/s-ish)
@@ -4570,6 +4594,21 @@ const FPS = { v: 0, acc: 0, n: 0 };
 const modeIdx = { ceiling: 0, fall: 1, vortex: 2 };
 const panel = $("panel");
 
+// how fast a slow clock is running, per second, smoothed (measured, once per frame however often it is asked for;
+// jumps such as seeks and resyncs are ignored). Only the seasons' wind drift needs this: the rest is known exactly
+const CLOCK_RATE = {};
+function clockRate(key, v, now) {
+  const r = CLOCK_RATE[key] || (CLOCK_RATE[key] = { v, now, rate: 0 });
+  const dt = now - r.now;
+  if (dt > 0 && dt < 0.5) { const inst = Math.max(-60, Math.min(60, (v - r.v) / dt)); r.rate += (inst - r.rate) * (1 - Math.exp(-dt * 10)); }
+  if (dt !== 0) { r.v = v; r.now = now; }
+  return r.rate;
+}
+// rain streaks point along each drop's motion, so the shader needs the rates of its two clocks: the fall
+// (uPhase = phaseK · V.phase) and the wind (uWindPhase = windK · V.wind + extra, extraRate per second)
+function rainRates(u, vis, phaseK, windK, extraRate) {
+  gl.uniform1f(u.uPhaseV, phaseK * (vis.phaseRate || 0)); gl.uniform1f(u.uWindV, windK * (vis.windRate || 0) + (extraRate || 0));
+}
 function setCommonUniforms(u, now, vis) {
   const fire = S.scene === "fire";
   gl.uniform1f(u.uTime, now); gl.uniform1f(u.uAspect, fboW / fboH); gl.uniform1f(u.uResY, fboH); gl.uniform1f(u.uMaxPoint, MAX_POINT);
@@ -4734,7 +4773,7 @@ function drawTreeScene(now, dt, vis, lean) {
   layer(sea.leafFall, 650 * wAmt * fieldK, 0.7, vis.leafDens);
   // rain and snow glow softly (additive) — the same depth blur keeps all three in one style
   gl.blendFunc(gl.ONE, gl.ONE);
-  gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 1); gl.uniform1f(u.uSize, 1.0); gl.uniform1f(u.uPhase, V.phase * 4.5); gl.uniform1f(u.uTwinkle, 0);
+  gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 1); gl.uniform1f(u.uSize, 1.0); gl.uniform1f(u.uPhase, V.phase * 4.5); gl.uniform1f(u.uTwinkle, 0); rainRates(u, vis, 4.5, 0.5 * react, clockRate("seaDrift", SEA.drift * 40, now));
   gl.uniform3fv(u.uColA, L.map((v, i) => v * [0.55, 0.65, 0.85][i])); gl.uniform3fv(u.uColB, L.map(v => v * 0.8)); gl.uniform1f(u.uThick, 0.8);
   layer(sea.rain, 7000 * wAmt * fieldK, 4.5, vis.rainDens);
   // snow: small and sparse at first, heavier and bigger as winter deepens; sparkles in the dreamlike end
@@ -4878,7 +4917,7 @@ function drawCeilScene(now, dt, vis) {
   layer(sea.leafFall, 900 * wAmt, 0.7, vis.leafDens);
   // rain streaks (pointing out from the middle as they rush past) and snow glow softly (additive)
   gl.blendFunc(gl.ONE, gl.ONE);
-  gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 1); gl.uniform1f(u.uSize, 1.0 * cs); gl.uniform1f(u.uPhase, V.phase * 4.5); gl.uniform1f(u.uTwinkle, 0);
+  gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 1); gl.uniform1f(u.uSize, 1.0 * cs); gl.uniform1f(u.uPhase, V.phase * 4.5); gl.uniform1f(u.uTwinkle, 0); rainRates(u, vis, 4.5, 0.5 * react, clockRate("seaDrift", SEA.drift * 40, now));
   gl.uniform3fv(u.uColA, L.map((v, i) => v * [0.55, 0.65, 0.85][i])); gl.uniform3fv(u.uColB, L.map(v => v * 0.8)); gl.uniform1f(u.uThick, 0.8);
   layer(sea.rain, 6000 * wAmt, 4.5, vis.rainDens);
   // snow: small and sparse at first, heavier and bigger as winter deepens; sparkles in the dreamlike end
@@ -4966,6 +5005,7 @@ function frameScene(nowMs) {
   setCommonUniforms(u, now, vis);
   SURGE.wind = V.wind + V.gustBase;
   gl.uniform1f(u.uPhase, S.scene === "rain" ? V.phase * 4.5 : V.phase); gl.uniform1f(u.uWindPhase, SURGE.wind); gl.uniform1f(u.uPhaseK, S.scene === "rain" ? 4.5 : 1);
+  if (S.scene === "rain") rainRates(u, vis, 4.5, 1, 0);
   gl.uniform1f(u.uSizeVar, S.sizeVar); gl.uniform1f(u.uTurb, S.turb * vis.turbMul); gl.uniform1f(u.uDof, S.dof);
   const wDens = S.scene === "rain" ? vis.rainDens : S.scene === "leaves" ? vis.leafDens : fire ? 1 : vis.snowDens;
   gl.uniform1f(u.uPush, vis.push); gl.uniform1f(u.uDensity, Math.min(1, vis.density * wDens));
