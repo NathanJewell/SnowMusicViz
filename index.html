@@ -84,16 +84,19 @@
   .sceneBtns button.on[data-scene=leaves] { background:#5a3208; border-color:#e89a3a; }
   .sceneBtns button.on[data-scene=rain] { background:#1c3450; border-color:#7fb2ff; }
   .sceneBtns button.on[data-scene=tree] { background:#3a2c4a; border-color:#d6b0ff; }
+  .sceneBtns button.on[data-scene=thanks] { background:#4a2a10; border-color:#f0a050; }
   .sceneBtns button.on[data-scene=leds] { background:#123a3a; border-color:#5ff0d8; }
   .sceneBtns button.on[data-scene=ceiling] { background:#1e3a3e; border-color:#9fe6ff; }
   .sceneBtns .cnt { display:inline-block; min-width:15px; margin-left:4px; padding:0 4px; border-radius:8px; background:#2f8f5a; color:#fff; font-size:10px; line-height:15px; }
   .sceneBtns .cnt:empty { display:none; }
   body:not([data-scene=snow]) .only-snow, body:not([data-scene=fire]) .only-fire, body:not([data-scene=leaves]) .only-leaves,
   body:not([data-scene=rain]) .only-rain, body:not([data-scene=tree]) .only-tree, body:not([data-scene=leds]) .only-leds,
-  body:not([data-scene=ceiling]) .only-ceiling, body:not([data-scene=tree]):not([data-scene=ceiling]) .only-seasons,
+  body:not([data-scene=ceiling]) .only-ceiling, body:not([data-scene=tree]):not([data-scene=ceiling]):not([data-scene=thanks]) .only-seasons,
+  body:not([data-scene=thanks]) .only-thanks, body[data-scene=thanks] .not-thanks,
   body[data-scene=snow] [data-scenes]:not([data-scenes~=snow]), body[data-scene=fire] [data-scenes]:not([data-scenes~=fire]),
   body[data-scene=leaves] [data-scenes]:not([data-scenes~=leaves]), body[data-scene=rain] [data-scenes]:not([data-scenes~=rain]),
   body[data-scene=tree] [data-scenes]:not([data-scenes~=tree]), body[data-scene=leds] [data-scenes]:not([data-scenes~=leds]),
+  body[data-scene=thanks] [data-scenes]:not([data-scenes~=thanks]),
   body[data-scene=ceiling] [data-scenes]:not([data-scenes~=ceiling]), body[data-scene=ceiling] .led-self,
   body[data-scene=leds].led-paired .led-self, body:not(.led-paired) .only-paired, body:not([data-scene=leds]) .only-paired { display:none !important; }
   /* control panel: the displays on the network, and which scene configs an edit goes to */
@@ -174,13 +177,14 @@
   </details>
   <div class="sub only-remote" style="margin-top:6px">Scene settings — pick the scene to edit (green = displays showing it)</div>
   <div class="btns sceneBtns" id="sceneBtns">
-    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="ceiling">🌤 Seasons ceiling</button><button data-scene="leds">💡 LED strip</button>
+    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="thanks">🦃 Thanksgiving</button><button data-scene="ceiling">🌤 Seasons ceiling</button><button data-scene="leds">💡 LED strip</button>
   </div>
   <div id="linkBar" class="only-remote" title="Changes you make on this tab are copied to the scenes switched on here"></div>
   <div id="treeTL" class="only-seasons">
     <div class="tlrow"><button id="tlPlay" title="Play / pause the season timeline">⏸</button><button id="tlRestart" title="Back to the start (sun)">⏮</button><span id="tlSeason">☀ Golden autumn sun</span></div>
     <input type="range" id="tlPos" min="0" max="1000" step="1" value="0" title="Transition: drag to move through the seasons">
-    <div class="tlmarks"><span style="left:0%">☀</span><span style="left:12%">🍂</span><span style="left:24%">🌧</span><span style="left:34%">❄ first snow</span><span style="left:63%">heavier…</span><span style="left:96%">✨</span></div>
+    <div class="tlmarks only-thanks"><span style="left:0%">☀</span><span style="left:10%">🍂</span><span style="left:22%">🌧</span><span style="left:34%">🌨</span><span style="left:46%">☀ melt</span><span style="left:58%">🌧</span><span style="left:70%">🌨</span><span style="left:82%">🍂</span><span style="left:96%">🌨🌧</span></div>
+    <div class="tlmarks not-thanks"><span style="left:0%">☀</span><span style="left:12%">🍂</span><span style="left:24%">🌧</span><span style="left:34%">❄ first snow</span><span style="left:63%">heavier…</span><span style="left:96%">✨</span></div>
     <div class="tlstatus" title="Time through the period"><i id="tlFill"></i><span id="tlTime">0:00 / 15:00</span></div>
   </div>
 
@@ -225,6 +229,7 @@
     <div class="btns only-leaves" id="leafPresetBtns"></div>
     <div class="btns only-rain" id="rainPresetBtns"></div>
     <div class="btns only-tree" id="treePresetBtns"></div>
+    <div class="btns only-thanks" id="thanksPresetBtns"></div>
     <div class="btns only-leds" id="ledPresetBtns"></div>
     <div class="btns only-ceiling" id="ceilPresetBtns"></div>
     <div class="btns">
@@ -345,9 +350,9 @@ const SCHEMA = [
     { k:"leafCol3",  label:"Colour 3",       type:"color", def:"#e8c23a" },
     { k:"leafCol4",  label:"Colour 4",       type:"color", def:"#8a4a1c" },
   ]},
-  { group:"Seasons tree", open:true, scene:"tree", items:[
-    { k:"treePeriod", label:"Sun → winter over", type:"range", min:1, max:180, step:1, def:15, fmt:v=>v>=60?(v/60).toFixed(v%60?1:0)+" h":v+" min" },
-    { k:"treeLoop",   label:"At the end", type:"select", options:[["loop","Start over (fade back to sun)"],["pingpong","Reverse back to sun"],["stop","Stay in winter"]], def:"loop" },
+  { group:"Seasons tree", groupBy:{ thanks:"Thanksgiving" }, open:true, scene:"tree thanks", items:[
+    { k:"treePeriod", label:"Sun → winter over", labelBy:{ thanks:"Late autumn over" }, type:"range", min:1, max:180, step:1, def:15, fmt:v=>v>=60?(v/60).toFixed(v%60?1:0)+" h":v+" min" },
+    { k:"treeLoop",   label:"At the end", type:"select", options:[["loop","Start over (fade back to sun)"],["pingpong","Reverse back to sun"],["stop","Stay in winter"]], labelBy:{ thanks:"At the end (stay = stop there)" }, def:"loop" },
     { k:"treeSize",   label:"Tree size",     type:"range", min:0.5, max:1.6, step:0.01, def:1.0 },
     { k:"treeSeed",   label:"Tree shape",    type:"range", min:1,   max:99,  step:1,    def:7 },
     { k:"treeOrbit",  label:"Camera orbit",  type:"range", min:0,   max:1,   step:0.01, def:0.25 },
@@ -390,7 +395,7 @@ const SCHEMA = [
     { k:"rot",       label:"Rotation", scene:"snow leaves", type:"range", min:0,   max:3,   step:0.01, def:0.6 },
     { k:"drift",     label:"Base drift (settings wander)", type:"range", min:0, max:1, step:0.01, def:0.5 },
     { k:"driftPeriod", label:"Drift timescale", type:"range", min:20, max:600, step:5, def:90, fmt:v=>v>=60?(v/60).toFixed(1)+" min":v+" s" },
-    { k:"sporadic",  label:"Sporadic rain & leaves", scene:"leaves rain tree", type:"range", min:0, max:1, step:0.01, def:0.75 },
+    { k:"sporadic",  label:"Sporadic rain & leaves", scene:"leaves rain tree thanks", type:"range", min:0, max:1, step:0.01, def:0.75 },
   ]},
   { group:"Effect routing (audio → visuals)", open:true, routes:true, ledSelf:true },
   { group:"Audio analysis", open:false, bucket:"src", items:[
@@ -421,7 +426,7 @@ const SCHEMA = [
     { k:"dof",       label:"Depth blur", scene:"snow leaves", type:"range", min:0,   max:1,   step:0.01, def:0.4 },
     { k:"thick",     label:"Line weight", scene:"snow rain",    type:"range", min:0.4, max:2.5, step:0.01, def:1.0 },
   ]},
-  { group:"Color", open:false, scene:"snow leaves rain tree leds", ledSelf:true, items:[
+  { group:"Color", open:false, scene:"snow leaves rain tree thanks leds", ledSelf:true, items:[
     { k:"colA",      label:"Color A", scene:"snow leds", type:"color", def:"#bfe6ff" },
     { k:"colB",      label:"Color B", scene:"snow leds", type:"color", def:"#ffffff" },
     { k:"bg",        label:"Background", scene:"snow leaves rain", type:"color", def:"#000000" },
@@ -561,7 +566,7 @@ const GENRES = {
    S is the working view the renderer and the panel read: defaults + source + the current scene + this display.
    ============================================================ */
 const STORE = "ceilingSnow.v4", STORE_V3 = "ceilingSnow.v3", STORE_DISP = "ceilingSnow.display", STORE_CTRL = "ceilingSnow.control";
-const SCENES = ["snow", "fire", "leaves", "rain", "tree", "ceiling", "leds"];
+const SCENES = ["snow", "fire", "leaves", "rain", "tree", "thanks", "ceiling", "leds"];
 const SRC_KEYS = new Set(), DISP_KEYS = new Set(["edgeV"]);
 SCHEMA.forEach(g => (g.items || []).forEach(it => { if (g.bucket === "src") SRC_KEYS.add(it.k); else if (g.bucket === "disp") DISP_KEYS.add(it.k); }));
 const bucketOf = k => k === "scene" ? null : SRC_KEYS.has(k) ? "src" : DISP_KEYS.has(k) ? "disp" : "scene";
@@ -1045,11 +1050,13 @@ function makeRange(it, onChange) {
   el.addEventListener("input", () => { const v = parseFloat(el.value); out.textContent = fmt(it, v); onChange(v); });
   el._out = out; return el;
 }
+const RELABEL = [];          // labels that read differently in some scenes (🦃 reuses the tree's controls)
 function buildUI() {
   const root = $("controls");
   SCHEMA.forEach(g => {
     const d = document.createElement("details"); d.open = g.open;
     d.innerHTML = `<summary>${g.group}</summary>`;
+    if (g.groupBy) RELABEL.push({ el: d.firstChild, label: g.group, by: g.groupBy });
     if (g.scene) d.dataset.scenes = g.scene;
     if (g.bucket) d.dataset.bucket = g.bucket;
     if (g.ledSelf) d.classList.add("led-self");
@@ -1082,6 +1089,7 @@ function buildUI() {
       const row = document.createElement("div"); row.className = "row" + (it.type === "range" ? "" : " wide");
       if (it.scene) row.dataset.scenes = it.scene;
       const lab = document.createElement("label"); lab.textContent = it.label; row.appendChild(lab);
+      if (it.labelBy) RELABEL.push({ el: lab, label: it.label, by: it.labelBy });
       let el;
       if (it.type === "range") {
         el = makeRange(it, v => { S[it.k] = v; save(); onChange(it.k); });
@@ -1125,7 +1133,7 @@ function buildUI() {
   });
   if (REMOTE) buildLinkBar();
   // every scene's looks: keys 1–9 pick from the looks of the scene on show
-  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", ceiling:"ceilPresetBtns", leds:"ledPresetBtns" };
+  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", thanks:"thanksPresetBtns", ceiling:"ceilPresetBtns", leds:"ledPresetBtns" };
   for (const sc in LOOK_BOX) Object.keys(SCENE_LOOKS[sc]).forEach((name, i) => {
     const b = document.createElement("button"); b.textContent = name; if (i < 9) b.title = "Key " + (i + 1);
     b.onclick = () => applyLook(name); $(LOOK_BOX[sc]).appendChild(b);
@@ -1172,6 +1180,7 @@ const SCENE_LABELS = {
             hue:"Hue shift (weather)", wind:"Wind gust", flash:"Lightning flash", turb:"Turbulence", glow:"Sun & weather glow",
             trails:"Trails / ghosting", palette:"Palette turn (weather)" },
 };
+SCENE_LABELS.thanks = SCENE_LABELS.tree;
 SCENE_LABELS.leds = { speed:"Drift speed", push:"Shockwave", size:"Flake width", spawn:"Sparkle burst", density:"Lit density", bright:"Brightness",
   twinkle:"Twinkle", hue:"Hue shift", wind:"Drift gust", flash:"Flash", turb:"Wobble", glow:"Glow", trails:"Trails", palette:"Palette turn" };
 const SCENE_HIDE_ROUTES = { rain: ["spin"], leds: ["spin", "swirl"] };   // rain streaks are angled by the wind, so spin has no effect there
@@ -1246,7 +1255,7 @@ const CEIL_LOOKS = {
   "Sparse & dreamy":       { ceilSky:1.25, ceilTrees:0.35, ceilAmt:0.5, ceilSize:1.35, ceilDepth:0.85 },
   "Particles only":        { ceilSky:0,   ceilTrees:0,   ceilAmt:1.2, ceilSize:1.0, ceilDepth:0.4 },
 };
-const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, ceiling: CEIL_LOOKS, leds: LED_LOOKS };
+const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, thanks: TREE_LOOKS, ceiling: CEIL_LOOKS, leds: LED_LOOKS };
 const LOOK_GROUPS = ["Motion", "Look", "Color"];
 const LOOK_SKIP = new Set(["treePeriod", "treeLoop", "ledPair", "ledCount", "ledLayout", "ledCols", "ledSpan"]);
 function lookKeys(sc) {     // what a look owns in this scene: its own group + motion, look and colour
@@ -1267,6 +1276,7 @@ const SCENE_INFO = {
   leaves: { title:"🍁 Fall Leaves",     doc:"Fall Leaves — Audio-Reactive WebGL Autumn",          toast:"🍁 Fall leaves" },
   rain:   { title:"🌧 Rain",            doc:"Rain — Audio-Reactive WebGL Rain",                    toast:"🌧 Rain" },
   tree:   { title:"🌳 Seasons Tree",    doc:"Seasons Tree — Audio-Reactive WebGL Autumn to Winter", toast:"🌳 Seasons tree" },
+  thanks: { title:"🦃 Thanksgiving",    doc:"Thanksgiving — the Seasons Tree in late autumn: leaves, rain, wet snow and thaw", toast:"🦃 Thanksgiving" },
   ceiling:{ title:"🌤 Seasons Ceiling", doc:"Seasons Ceiling — the Seasons Tree's weather, falling toward you", toast:"🌤 Seasons ceiling" },
   leds:   { title:"💡 LED Strip",       doc:"LED Strip — Audio-Reactive WS2812B Pixels",           toast:"💡 LED strip" },
 };
@@ -1303,7 +1313,8 @@ function syncScene() {
     r.lab.textContent = fire ? FIRE_LABELS[t] : (SCENE_LABELS[sc] && SCENE_LABELS[sc][t]) || r.lab.dataset.snow;
     r.row.style.display = (SCENE_HIDE_ROUTES[sc] || []).includes(t) ? "none" : "";
   });
-  if (sc === "tree" || sc === "ceiling") try { tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing }); } catch (e) {}
+  RELABEL.forEach(r => r.el.textContent = r.by[sc] || r.label);
+  if (SEASON_SCENES.includes(sc)) try { tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing }); } catch (e) {}
 }
 const EDGE_KEYS = ["edgeFade","edgeHard","edgeRound","edgeShape","edgeInset"];
 const TREE_KEYS = ["treePeriod","treeLoop","treeSize","treeSeed","treeOrbit","treeLeaves","weatherAmt","treeDream","rainCount","rainLen","rainCol","rainMode"];
@@ -1417,7 +1428,7 @@ function randomize() {
     Object.assign(S, { ceilSky: Math.random() < 0.15 ? 0 : r(0.7, 1.3), ceilTrees: Math.random() < 0.25 ? 0 : r(0.3, 1), ceilAmt: r(0.5, 1.8), ceilSize: r(0.7, 1.4), ceilDepth: r(0.2, 0.8) });
     syncUI(); save(); toast("Randomized the ceiling's view (the season & routing follow 🌳 Seasons tree)"); return;
   }
-  if (S.scene === "tree") {
+  if (S.scene === "tree" || S.scene === "thanks") {
     Object.assign(S, { treeSeed: 1 + Math.floor(Math.random() * 99), treeSize: r(0.8, 1.25), treeOrbit: r(0.05, 0.5), treeLeaves: r(0.7, 1.4), weatherAmt: r(0.6, 1.4), treeDream: r(0.3, 0.9) });
     shuffleRoutes(false); resetHue(); syncUI(); save(); toast("Randomized"); return;
   }
@@ -2990,17 +3001,27 @@ function treeBounds(sc, lift, yaw, pitch, dist, focal, camY, leafPx, leafFol) {
 
 /* ---------- season timeline: sun → wind & leaves → rain → snow → deep winter ---------- */
 const TL = { t: 0, playing: true, dir: 1 };
-const SEASON_SCENES = ["tree", "ceiling"];          // scenes that follow the season clock (the ceiling mirrors the tree)
+const SEASON_SCENES = ["tree", "thanks", "ceiling"];   // scenes that follow the season clock (the ceiling mirrors the tree)
+// which season arc the clock runs: 🦃 Thanksgiving has its own settings and late-autumn arc, everything else the tree's.
+// The source tab runs Thanksgiving's only while no display shows the tree or the ceiling.
+function tlScene() {
+  if (SOURCE) {
+    const on = Object.keys(DISPS).filter(id => dispOnline(id)).map(id => DISPS[id].scene);
+    return on.includes("thanks") && !on.includes("tree") && !on.includes("ceiling") ? "thanks" : "tree";
+  }
+  return curScene() === "thanks" ? "thanks" : "tree";
+}
+const THX = () => S.scene === "thanks";              // is the season model running the Thanksgiving arc (S = that view)
 try { const x = JSON.parse(localStorage.getItem("ceilingSnow.tl") || "null"); if (x) Object.assign(TL, x); } catch (e) {}
 // the clock is shared: the source tab runs it while any display shows the tree and the displays follow;
 // without a source each display runs its own
-const tlCfg = k => (CFG.scenes.tree || DEFAULTS)[k];
+const tlCfg = k => (CFG.scenes[tlScene()] || DEFAULTS)[k];
 const tlPeriod = () => Math.max(10, (+tlCfg("treePeriod") || 15) * 60);
 const tlProgress = () => Math.min(1, Math.max(0, TL.t / tlPeriod()));
 const tlOwner = () => SOURCE || (!REMOTE && !sourceAlive());
 const tlMsg = () => ({ t: "tl", tt: TL.t, playing: TL.playing, dir: TL.dir });
 function tlSave() { try { localStorage.setItem("ceilingSnow.tl", JSON.stringify({ t: TL.t, playing: TL.playing, dir: TL.dir })); } catch (e) {} }
-function tlTemp() { try { return withView("tree", () => climateAt(tlProgress()).temp); } catch (e) { return null; } }
+function tlTemp() { try { return withView(tlScene(), () => climateAt(tlProgress()).temp); } catch (e) { return null; } }
 function tlAdvance(dt) {
   if (REMOTE && !SOURCE) return;
   if (SOURCE ? !Object.keys(DISPS).some(id => SEASON_SCENES.includes(DISPS[id].scene) && dispOnline(id)) : !SEASON_SCENES.includes(curScene())) return;
@@ -3046,7 +3067,32 @@ const SEASONS = [
   { at: 1.00, precip: 1.00, name: "✨ Dream blizzard",         sun: 0.20, wind: 0.38, leafFall: 0.00, foliage: 0.00, brown: 1.00, rain: 0.00, snow: 1.00, cover: 1.00, cloud: 0.55, fog: 0.60,
     top: [0.07, 0.07, 0.22], hor: [0.40, 0.40, 0.68], ground: [0.76, 0.80, 0.95], light: [0.86, 0.86, 1.10], fogc: [0.45, 0.46, 0.72], bark: [0.16, 0.15, 0.20] },
 ];
+// 🦃 Thanksgiving: late autumn the whole way. The leaves keep coming down, and dry spells, cold rain and wet snow take
+// turns; each keyframe carries its own temperature (hovering around freezing), so the snow keeps melting off between
+// showers and it never settles into winter.
+const THANKS_SEASONS = [
+  { at: 0.00, precip: 0.02, temp: 9.0, name: "☀ Late-autumn sun",        sun: 0.85, wind: 0.30, leafFall: 0.45, foliage: 0.80, brown: 0.30, rain: 0, snow: 0, cover: 0, cloud: 0.25, fog: 0.22,
+    top: [0.21, 0.31, 0.54], hor: [0.98, 0.70, 0.44], ground: [0.32, 0.22, 0.09], light: [1.04, 0.87, 0.64], fogc: [0.90, 0.72, 0.55], bark: [0.30, 0.22, 0.16] },
+  { at: 0.10, precip: 0.08, temp: 7.0, name: "🍂 Wind & falling leaves",  sun: 0.45, wind: 1.00, leafFall: 1.00, foliage: 0.62, brown: 0.50, rain: 0, snow: 0, cover: 0, cloud: 0.50, fog: 0.28,
+    top: [0.26, 0.30, 0.44], hor: [0.88, 0.62, 0.45], ground: [0.30, 0.18, 0.08], light: [1.00, 0.84, 0.66], fogc: [0.75, 0.62, 0.55], bark: [0.28, 0.20, 0.15] },
+  { at: 0.22, precip: 0.90, temp: 4.0, name: "🌧 Cold rain",              sun: 0.00, wind: 0.45, leafFall: 0.45, foliage: 0.48, brown: 0.70, rain: 0, snow: 0, cover: 0, cloud: 1.00, fog: 0.60,
+    top: [0.12, 0.14, 0.19], hor: [0.36, 0.39, 0.45], ground: [0.12, 0.10, 0.08], light: [0.70, 0.76, 0.88], fogc: [0.35, 0.38, 0.45], bark: [0.20, 0.17, 0.15] },
+  { at: 0.34, precip: 0.60, temp: -1.5, name: "🌨 Wet snow",              sun: 0.05, wind: 0.30, leafFall: 0.30, foliage: 0.42, brown: 0.75, rain: 0, snow: 0, cover: 0, cloud: 0.80, fog: 0.55,
+    top: [0.20, 0.23, 0.32], hor: [0.56, 0.59, 0.67], ground: [0.30, 0.28, 0.26], light: [0.84, 0.88, 0.98], fogc: [0.56, 0.59, 0.67], bark: [0.21, 0.19, 0.18] },
+  { at: 0.46, precip: 0.03, temp: 7.5, name: "☀ Dry & bright, melting",  sun: 0.80, wind: 0.35, leafFall: 0.55, foliage: 0.38, brown: 0.70, rain: 0, snow: 0, cover: 0, cloud: 0.20, fog: 0.20,
+    top: [0.20, 0.30, 0.52], hor: [0.94, 0.70, 0.48], ground: [0.28, 0.20, 0.10], light: [1.02, 0.88, 0.68], fogc: [0.85, 0.70, 0.56], bark: [0.28, 0.21, 0.16] },
+  { at: 0.58, precip: 0.85, temp: 3.5, name: "🌧 Rain on the snowmelt",   sun: 0.00, wind: 0.50, leafFall: 0.40, foliage: 0.32, brown: 0.80, rain: 0, snow: 0, cover: 0, cloud: 1.00, fog: 0.65,
+    top: [0.12, 0.14, 0.19], hor: [0.36, 0.39, 0.45], ground: [0.11, 0.10, 0.08], light: [0.70, 0.76, 0.88], fogc: [0.35, 0.38, 0.45], bark: [0.20, 0.17, 0.15] },
+  { at: 0.70, precip: 0.65, temp: -2.0, name: "🌨 Sleet & snow showers",  sun: 0.08, wind: 0.40, leafFall: 0.25, foliage: 0.28, brown: 0.85, rain: 0, snow: 0, cover: 0, cloud: 0.85, fog: 0.58,
+    top: [0.19, 0.22, 0.31], hor: [0.54, 0.58, 0.67], ground: [0.30, 0.29, 0.28], light: [0.84, 0.88, 1.00], fogc: [0.55, 0.58, 0.68], bark: [0.20, 0.19, 0.19] },
+  { at: 0.82, precip: 0.05, temp: 6.0, name: "🍂 Clearing, leaves still falling", sun: 0.70, wind: 0.70, leafFall: 0.90, foliage: 0.28, brown: 0.80, rain: 0, snow: 0, cover: 0, cloud: 0.35, fog: 0.25,
+    top: [0.22, 0.29, 0.46], hor: [0.90, 0.64, 0.46], ground: [0.29, 0.19, 0.09], light: [1.00, 0.85, 0.66], fogc: [0.78, 0.64, 0.55], bark: [0.28, 0.20, 0.15] },
+  { at: 1.00, precip: 0.45, temp: 0.5, name: "🌨🌧 Flurries & drizzle",  sun: 0.15, wind: 0.40, leafFall: 0.40, foliage: 0.24, brown: 0.85, rain: 0, snow: 0, cover: 0, cloud: 0.75, fog: 0.50,
+    top: [0.17, 0.20, 0.28], hor: [0.50, 0.52, 0.58], ground: [0.22, 0.19, 0.15], light: [0.82, 0.84, 0.94], fogc: [0.50, 0.52, 0.60], bark: [0.21, 0.18, 0.16] },
+];
+const seasonKeys = () => THX() ? THANKS_SEASONS : SEASONS;
 function seasonAt(p) {
+  const SEASONS = seasonKeys();
   let i = 0; while (i < SEASONS.length - 2 && p > SEASONS[i + 1].at) i++;
   const a = SEASONS[i], b = SEASONS[i + 1], x = Math.min(1, Math.max(0, (p - a.at) / (b.at - a.at))), f = x * x * (3 - 2 * x);
   const o = {};
@@ -3064,20 +3110,23 @@ const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)
 const WX_TYPES = {
   // dT: valley °C, inv: warm air aloft (0..1), pMul: precip ×, pAdd: squall precip, sun/cloud/fog/wind/leaf: added,
   // calm: wind ×(1-calm), melt: sun / warmth melting snow in real time, scour: wind stripping the exposed ridges
-  warm:      { name: p => p < 0.3 ? "☀ Warm spell" : "☀ Chinook thaw", dT: 9, inv: 0.55, pMul: 0.12, sun: 0.55, cloud: -0.45, fog: -0.2, wind: 0.25, melt: 1 },
+  warm:      { name: p => THX() ? "☀ Mild spell, melting" : p < 0.3 ? "☀ Warm spell" : "☀ Chinook thaw", dT: 9, inv: 0.55, pMul: 0.12, sun: 0.55, cloud: -0.45, fog: -0.2, wind: 0.25, melt: 1 },
   highP:     { name: () => "☀ Dry high pressure",  dT: 2, pMul: 0.03, sun: 0.6, cloud: -0.6, fog: -0.25, calm: 0.35, melt: 0.35 },
   inversion: { name: () => "🌫 Valley fog, sun on the ridges", dT: -3, inv: 1, pMul: 0.05, sun: 0.3, cloud: -0.5, fog: 0.45, calm: 0.6, melt: 0.6 },
   cold:      { name: () => "🥶 Cold snap",          dT: -8, pMul: 0.35, sun: 0.3, cloud: -0.3, fog: -0.1, wind: 0.15 },
-  storm:     { name: p => p < 0.3 ? "🌧 Storm cycle" : "🌨 Storm cycle", dT: 1.5, pMul: 1.5, pAdd: 0.3, sun: -0.5, cloud: 0.4, fog: 0.25, wind: 0.4 },
+  storm:     { name: p => THX() ? "🌧 Storm cycle" : p < 0.3 ? "🌧 Storm cycle" : "🌨 Storm cycle", dT: 1.5, pMul: 1.5, pAdd: 0.3, sun: -0.5, cloud: 0.4, fog: 0.25, wind: 0.4 },
   windstorm: { name: () => "💨 Windstorm",          pMul: 0.6, cloud: 0.1, wind: 0.8, leaf: 0.6, scour: 1 },
   sunBreak:  { name: () => "🌤 Sun break",          pMul: 0.25, sun: 0.55, cloud: -0.45, fog: -0.15, melt: 0.4 },
-  squall:    { name: p => p < 0.3 ? "🌧 Squall" : "🌨 Snow squall", pMul: 1.3, pAdd: 0.5, sun: -0.4, fog: 0.2, wind: 0.5 },
+  squall:    { name: p => THX() ? "🌧 Squall" : p < 0.3 ? "🌧 Squall" : "🌨 Snow squall", pMul: 1.3, pAdd: 0.5, sun: -0.4, fog: 0.2, wind: 0.5 },
   calm:      { name: () => "🍃 Calm",               calm: 0.75, fog: 0.08 },
   gust:      { name: () => "💨 Gusts",              wind: 0.6, leaf: 0.5, scour: 0.35 },
   lull:      { name: () => "⛅ Lull",               pMul: 0.08, cloud: -0.12 },
 };
 // how likely each type is at progress p (season-appropriate: thaws need snow, cold snaps and inversions are winter weather)
 function wxWeights(p, fast) {
+  if (THX()) return fast                       // 🦃 late autumn throughout: thaws, sun breaks, squalls and gusts, few cold snaps
+    ? { sunBreak: 1.0, squall: 0.8, calm: 0.5, gust: 0.9, lull: 0.6 }
+    : { warm: 0.9, highP: 0.8, inversion: 0.3, cold: 0.25, storm: 0.9, windstorm: 0.7 };
   const autumn = 1 - sstep(0.22, 0.34, p), winter = sstep(0.28, 0.4, p), wet = sstep(0.1, 0.22, p);
   return fast
     ? { sunBreak: 1.0, squall: 0.3 + 0.7 * wet, calm: 0.6, gust: 0.5 + 0.6 * autumn, lull: 0.4 + 0.6 * wet }
@@ -3086,7 +3135,7 @@ function wxWeights(p, fast) {
 const wxWindow = p => 0.1 + 0.9 * sstep(0.14, 0.26, p) * (1 - sstep(0.72, 0.84, p));   // full through the middle half
 const WX = { key: null, list: [], maxD: 0 };
 function wxEpisodes() {
-  const periodMin = tlPeriod() / 60, seed = (tlCfg("treeSeed") | 0), key = periodMin + ":" + seed;
+  const periodMin = tlPeriod() / 60, seed = (tlCfg("treeSeed") | 0), key = periodMin + ":" + seed + ":" + THX();
   if (WX.key === key) return WX;
   let st = (Math.imul(seed, 2654435761) + 0x9e3779b9 + Math.round(periodMin * 7)) >>> 0;
   const rnd = () => { st = (st + 0x6d2b79f5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -3130,6 +3179,10 @@ function wxName(p) { try { const w = wxAt(p); return w.top && w.topV > 0.3 ? WX_
 
 function climateBaseTemp(p) {                   // valley temperature (°C): falls over the period, with warm spells & cold snaps
   const sd = (S.treeSeed | 0) * 1.37;
+  if (THX()) {                                // 🦃 each keyframe's own temperature, wandering a little (±2 °C)
+    const w = Math.sin(6.283 * (p * 4.3 + 0.17 * sd)) + 0.6 * Math.sin(6.283 * (p * 9.7 + 0.41 * sd)) + 0.3 * Math.sin(6.283 * (p * 23.1 + 0.7 * sd));
+    return seasonAt(p).temp + 1.1 * w;
+  }
   const base = 13 - 12 * Math.min(1, p / 0.3) - 13 * Math.pow(Math.max(0, (p - 0.3) / 0.7), 0.8);
   const v = 3.2 * Math.sin(6.283 * (p * 4.3 + 0.17 * sd)) + 2.0 * Math.sin(6.283 * (p * 9.7 + 0.41 * sd)) + 1.1 * Math.sin(6.283 * (p * 23.1 + 0.7 * sd));
   return base + v * (0.85 - 0.35 * p);
@@ -3146,7 +3199,7 @@ const bandTemp = (T, e, inv) => T - LAPSE * e * (1 - 0.8 * inv) + 5 * inv * e;
 const CLIM = { key: null, val: null };
 function climateAt(p) {
   const periodMin = tlPeriod() / 60;
-  const key = Math.round(p * 4000) + ":" + (S.treeSeed | 0) + ":" + periodMin;
+  const key = Math.round(p * 4000) + ":" + (S.treeSeed | 0) + ":" + periodMin + ":" + THX();
   if (CLIM.key === key) return CLIM.val;
   // integrate the snowpack from the start of the period, so scrubbing always shows the same state;
   // long periods take finer steps (~15 s of real time) so short episodes still register
@@ -3169,8 +3222,9 @@ function climateAt(p) {
   return CLIM.key = key, CLIM.val = { temp: T, precip: P, snowFrac: sf, bands, ground, wx };
 }
 function seasonName(p) {
+  const SEASONS = withView(tlScene(), seasonKeys);
   let best = SEASONS[0]; for (const k of SEASONS) if (Math.abs(k.at - p) < Math.abs(best.at - p)) best = k;
-  let wn = ""; try { wn = withView("tree", () => wxName(p)); } catch (e) {}
+  let wn = ""; try { wn = withView(tlScene(), () => wxName(p)); } catch (e) {}
   return best.name + (wn ? "  ·  " + wn : "");
 }
 // the shown season eases toward the timeline's target, so jumps (scrubbing, looping) dissolve slowly instead of snapping
@@ -3178,11 +3232,13 @@ const SEA = { cur: null, swayT: 0, yaw: 0.4, drift: 0 };
 function seasonStep(dt) {
   const pr = tlProgress(), tgt = seasonAt(pr), cl = climateAt(pr);
   // the pine's shape follows the timeline more slowly still, so a loop back to the start regrows it instead of snapping
-  SEA.age = SEA.age == null ? pr : SEA.age + (pr - SEA.age) * (1 - Math.exp(-dt / 6));
+  const ageT = THX() ? 0.22 * pr : pr;                // 🦃 stays a young, leafy tree: it never ages into the winter pine
+  SEA.age = SEA.age == null ? ageT : SEA.age + (ageT - SEA.age) * (1 - Math.exp(-dt / 6));
   // weather and snow cover come from the climate model, not straight from the keyframes
-  tgt.rain = cl.precip * (1 - cl.snowFrac); tgt.snow = cl.precip * cl.snowFrac;
-  tgt.cover = Math.min(1, cl.ground); tgt.bands = cl.bands.slice(); tgt.temp = cl.temp;
-  tgt.cloud = Math.min(1, tgt.cloud * 0.6 + cl.precip * 0.7) * (1 - 0.5 * sstep(0.6, 1, pr));   // skies open up for the aurora at the end
+  const sf = THX() ? Math.min(0.8, cl.snowFrac) : cl.snowFrac;   // 🦃 never all snow: some rain always mixed in
+  tgt.rain = cl.precip * (1 - sf); tgt.snow = cl.precip * sf;
+  tgt.cover = Math.min(THX() ? 0.6 : 1, cl.ground); tgt.bands = cl.bands.slice(); tgt.temp = cl.temp;   // 🦃 cover: a wet dusting at most
+  tgt.cloud = Math.min(1, tgt.cloud * 0.6 + cl.precip * 0.7) * (THX() ? 1 : 1 - 0.5 * sstep(0.6, 1, pr));   // skies open up for the aurora at the end
   tgt.fog = Math.min(1, tgt.fog + cl.precip * 0.15);
   // weather episodes: sun breaks, fog banks, calms, gusts and windstorms on top of the season
   const wx = cl.wx, leafy = Math.min(1, tgt.foliage * 3 + tgt.leafFall * 2);
@@ -3304,6 +3360,7 @@ function weirdSeason(sea, W) {
   if (sn > 0.001) {
     const wave = 0.5 + 0.5 * Math.sin(t * 0.9 + sd) * Math.sin(t * 0.31 + 1.7 * sd + Math.sin(t * 0.13));
     s.cover = sea.cover + (wave * 1.05 - sea.cover) * sn;          // the snow melts away and piles back up in seconds
+    if (THX()) s.cover = Math.min(s.cover, 0.6 * sea.cover + 0.25 * sn * wave);   // 🦃 only a flicker of white, never a winter ground
     s.bands = sea.bands.map((b, i) => b + (Math.max(0, Math.sin(t * (0.5 + 0.17 * i) + i * 1.3 + sd)) * 1.3 - b) * sn);   // snowline racing up and down
     s.snow = Math.max(0, sea.snow * (1 - 0.4 * sn) + 0.4 * sn * wave);
     s.fog = sea.fog * (1 - 0.5 * sn) + 0.5 * sn * (0.5 + 0.5 * Math.sin(t * 0.7 + 2));
@@ -3336,7 +3393,7 @@ function spawnSurge(n) {
   n = Math.min(Math.round(n), 3000);
   if (n < 1) return 0;
   const sc = S.scene, fire = sc === "fire", asp = canvas.width / canvas.height;
-  const fall = (sc === "tree" ? "fall" : sc === "ceiling" ? "ceiling" : sc === "leaves" ? S.leafMode : sc === "rain" ? S.rainMode : S.mode) === "fall";
+  const fall = (sc === "tree" || sc === "thanks" ? "fall" : sc === "ceiling" ? "ceiling" : sc === "leaves" ? S.leafMode : sc === "rain" ? S.rainMode : S.mode) === "fall";
   const k = Math.min(2.2, Math.max(0.5, Math.sqrt(n / 400)));
   const s = {
     cx: fire ? (Math.random() * 2 - 1) * S.fireWidth * 0.6 : fall ? (Math.random() * 1.4 - 0.7) * asp : (Math.random() - 0.5) * 0.5,
@@ -4702,7 +4759,7 @@ function drawTreeScene(now, dt, vis, lean) {
 
   // 4. weather: falling leaves, rain and snow cross-fade (each fades a random subset in or out, never all at once).
   //    Drawn in two depth slices around the tree, so it stands in front of most of the weather.
-  const heavy = sstep(0.34, 1.0, prog);   // snow: heavier and bigger as winter deepens
+  const heavy = THX() ? 0.3 : sstep(0.34, 1.0, prog);   // snow: heavier and bigger as winter deepens (🦃: wet flakes, never deep winter)
   const drawWeather = (win) => {
   u = progP.u; gl.useProgram(progP.p);
   gl.uniform2f(u.uDepthWin, win[0], win[1]);
@@ -4960,7 +5017,7 @@ function frameScene(nowMs) {
     gl.uniform3fv(f.uCore, srgb2lin(hex2rgb(S.fireCore))); gl.uniform3fv(f.uMid, srgb2lin(hex2rgb(S.fireMid))); gl.uniform3fv(f.uEdge, srgb2lin(hex2rgb(S.fireEdge)));
     gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  if (S.scene === "tree") { drawTreeScene(now, dt, vis, lean); return finishFrame(now, dt, vis); }
+  if (S.scene === "tree" || S.scene === "thanks") { drawTreeScene(now, dt, vis, lean); return finishFrame(now, dt, vis); }
   if (S.scene === "ceiling") { drawCeilScene(now, dt, vis); return finishFrame(now, dt, vis); }
   let u = progP.u; gl.useProgram(progP.p);
   setCommonUniforms(u, now, vis);
@@ -4989,7 +5046,7 @@ function finishFrame(now, dt, vis) {
   const ledSc = S.scene === "leds";
   gl.uniform3fv(c.uBg, ledSc ? [0, 0, 0] : hex2rgb(S.bg));
   gl.uniform3fv(c.uFlashCol, SEASON_SCENES.includes(S.scene) && SEA.cur ? SEA.cur.light.map(v => v * 0.6) : hex2rgb(S.scene === "fire" ? S.fireMid : S.scene === "leaves" ? S.leafCol2 : S.scene === "rain" ? S.rainCol : S.colA));
-  const treeSc = S.scene === "tree", seasonSc = SEASON_SCENES.includes(S.scene);
+  const treeSc = S.scene === "tree" || S.scene === "thanks", seasonSc = SEASON_SCENES.includes(S.scene);
   gl.uniform1f(c.uFlash, ledSc ? 0 : vis.flash * (seasonSc ? 0.35 + 0.65 * (SEA.trip || 0) : 1));     // LEDs light only themselves
   const expTr = vis.expTrails ?? vis.trails;
   gl.uniform1f(c.uExposure, ledSc ? 1.7 : S.bright * (expTr > 0 ? (1 - expTr * 0.6) : 1));
