@@ -220,6 +220,9 @@
     <div class="btns only-snow" id="presetBtns"></div>
     <div class="btns only-fire" id="firePresetBtns"></div>
     <div class="btns only-leaves" id="leafPresetBtns"></div>
+    <div class="btns only-rain" id="rainPresetBtns"></div>
+    <div class="btns only-tree" id="treePresetBtns"></div>
+    <div class="btns only-leds" id="ledPresetBtns"></div>
     <div class="btns">
       <button id="btnRandom">🎲 Randomize</button>
       <button id="btnReset" title="Reset this scene's settings (audio analysis and projector settings are kept)">↺ Reset</button>
@@ -251,7 +254,7 @@
 
   <div class="hint">
     <kbd>H</kbd> hide panel · <kbd>F</kbd> fullscreen · <kbd>Space</kbd> tap a beat<br>
-    <kbd>1</kbd>–<kbd>5</kbd> presets · <kbd>M</kbd> mode · <kbd>R</kbd> randomize look · <kbd>S</kbd> shuffle routing<br>
+    <kbd>1</kbd>–<kbd>9</kbd> looks for this scene · <kbd>M</kbd> mode · <kbd>R</kbd> randomize look · <kbd>S</kbd> shuffle routing<br>
     <span class="only-display">Settings are remembered in this browser (and on the node when served by <code>snowfall_server.py</code>).</span>
     <span class="only-remote">Each scene has its own settings; every display showing a scene follows its settings live.</span>
   </div>
@@ -435,18 +438,34 @@ TARGETS.forEach(([t, , src, amt]) => { DEFAULTS["r_" + t] = src; DEFAULTS["a_" +
 DEFAULTS.normalize = true; DEFAULTS.autoShuffle = "0"; DEFAULTS.scene = "snow"; DEFAULTS.edgeV = 2;
 const ROUTE_MAX = 4;
 
+// Snow looks: a complete look (mode, flakes, motion, colour) plus a light routing to suit it. Applying one
+// starts from the defaults, so nothing from the previous look is left behind. (The field no longer rotates:
+// "rot" is each flake's own spin, "gust" how often wind gusts sweep across, "drift" how far the base settings
+// wander on their own.)
 const PRESETS = {
-  "Gentle snow":  { mode:"ceiling", count:5000, size:1.0, speed:0.6, wind:0.1, turb:0.5, spin:0.02, glow:0.8, trails:0.25, colA:"#cfeaff", colB:"#ffffff",
-                    r_speed:"beat", a_speed:0.5, a_push:0.3, a_spawn:0.35, burstSize:250, a_flash:0, a_twinkle:0.7, bokeh:0.25, detail:0.8 },
-  "Blizzard":     { mode:"ceiling", count:30000, size:0.7, speed:2.2, wind:0.9, turb:1.3, spin:0.1, glow:0.5, trails:0.55, colA:"#e6f4ff", colB:"#a9cfff",
-                    a_speed:1.4, r_spawn:"kick", a_spawn:0.9, burstSize:700, r_wind:"hat", a_wind:0.8, a_flash:0.2, bokeh:0.15, detail:0.6 },
-  "Aurora":       { mode:"fall", count:9000, size:1.2, speed:0.5, wind:0.25, turb:0.8, spin:0, glow:1.3, trails:0.7, colA:"#5effc3", colB:"#7a6bff",
-                    hueCycle:0.12, hueSpread:0.35, sat:1.2, r_hue:"bar", a_hue:0.7, r_swirl:"mid", a_swirl:0.6, a_bright:0.8, a_speed:0.7, bokeh:0.35, detail:0.7 },
-  "Rave storm":   { mode:"vortex", count:22000, size:1.0, speed:1.6, wind:0, turb:0.8, spin:0.45, glow:1.1, trails:0.6, colA:"#ff3df2", colB:"#2de2ff",
+  "Gentle snow":  { mode:"ceiling", count:5000, size:1.0, sizeVar:0.6, detail:0.8, bokeh:0.25, speed:0.6, wind:0.1, turb:0.5, gust:0.5, rot:0.4,
+                    drift:0.5, driftPeriod:120, glow:0.8, bright:1.4, trails:0.25, dof:0.4, colA:"#cfeaff", colB:"#ffffff",
+                    r_speed:"beat", a_speed:0.5, a_push:0.3, a_spin:0.5, a_spawn:0.35, burstSize:250, a_flash:0, a_twinkle:0.7 },
+  "Wall flurries":{ mode:"fall", count:8000, size:1.1, sizeVar:0.9, detail:0.75, bokeh:0.35, speed:0.8, wind:0.35, turb:0.7, gust:1.2, rot:0.7,
+                    drift:0.6, driftPeriod:90, glow:0.8, bright:1.4, trails:0.2, dof:0.55, colA:"#dff1ff", colB:"#ffffff",
+                    r_speed:"beat", a_speed:0.6, a_push:0.4, r_swirl:"bassHit", a_swirl:0.7, a_spawn:0.5, burstSize:350, a_flash:0, a_twinkle:0.8 },
+  "Blizzard":     { mode:"ceiling", count:30000, size:0.7, sizeVar:0.8, detail:0.6, bokeh:0.15, speed:2.2, wind:0.9, turb:1.3, gust:1.8, rot:1.0,
+                    drift:0.7, driftPeriod:45, glow:0.5, bright:1.4, trails:0.55, dof:0.3, thick:0.9, colA:"#e6f4ff", colB:"#a9cfff",
+                    a_speed:1.4, r_spawn:"kick", a_spawn:0.9, burstSize:700, r_swirl:"bassHit", a_swirl:0.9, r_wind:"hat", a_wind:0.8, a_flash:0.2 },
+  "Aurora":       { mode:"fall", count:9000, size:1.2, sizeVar:0.5, detail:0.7, bokeh:0.35, speed:0.5, wind:0.25, turb:0.8, gust:0.3, rot:0.2,
+                    drift:0.6, driftPeriod:180, glow:1.3, bright:1.4, trails:0.7, dof:0.5, colA:"#5effc3", colB:"#7a6bff", bg:"#01040a",
+                    hueCycle:0.12, hueSpread:0.35, sat:1.2, r_hue:"bar", a_hue:0.7, r_palette:"tone", a_palette:0.4, r_swirl:"mid", a_swirl:0.4,
+                    a_bright:0.8, a_speed:0.7, a_spin:0.4 },
+  "Rave storm":   { mode:"vortex", count:22000, size:1.0, sizeVar:0.5, detail:0.6, bokeh:0.2, speed:1.6, wind:0, turb:0.8, gust:0.4, rot:1.2,
+                    drift:0.3, driftPeriod:40, glow:1.1, bright:1.8, trails:0.6, dof:0.2, thick:1.1, colA:"#ff3df2", colB:"#2de2ff",
                     hueCycle:0.35, hueSpread:0.6, sat:1.3, a_speed:1.6, r_push:"kick", a_push:1.2, a_spawn:1.2, burstSize:900, r_hue:"beat", a_hue:0.5,
-                    r_flash:"bar", a_flash:0.3, a_swirl:1.0, a_twinkle:1.6, bokeh:0.2, detail:0.6, bright:1.8 },
-  "Ice crystals": { mode:"ceiling", count:1800, size:3.0, speed:0.35, wind:0.05, turb:0.3, spin:0.03, rot:0.3, glow:0.6, trails:0.15, colA:"#9fd8ff", colB:"#ffffff",
-                    hueSpread:0.05, r_speed:"beat", a_speed:0.5, a_spin:1.6, a_size:1.0, a_spawn:0.4, burstSize:120, a_flash:0, bokeh:0.05, detail:1.0, thick:1.2, dof:0.6 },
+                    r_flash:"bar", a_flash:0.3, a_swirl:1.0, a_twinkle:1.6, r_glow:"build", a_glow:1.0 },
+  "Ice crystals": { mode:"ceiling", count:1800, size:3.0, sizeVar:0.3, detail:1.0, bokeh:0.05, speed:0.35, wind:0.05, turb:0.3, gust:0.3, rot:0.3,
+                    drift:0.3, driftPeriod:150, glow:0.6, bright:1.4, trails:0.15, dof:0.6, thick:1.2, colA:"#9fd8ff", colB:"#ffffff",
+                    hueSpread:0.05, r_speed:"beat", a_speed:0.5, a_spin:1.6, a_size:1.0, a_spawn:0.4, burstSize:120, a_flash:0 },
+  "Snow globe":   { mode:"ceiling", count:2500, size:2.2, sizeVar:0.9, detail:0.5, bokeh:0.85, speed:0.35, wind:0.05, turb:0.4, gust:0.3, rot:0.3,
+                    drift:0.5, driftPeriod:120, glow:1.3, bright:1.2, trails:0.4, dof:0.9, colA:"#ffe2b8", colB:"#cfe6ff", hueSpread:0.1,
+                    r_speed:"beat", a_speed:0.4, a_push:0.3, a_size:0.6, a_spin:0.5, a_spawn:0.3, burstSize:150, a_twinkle:0.6, a_flash:0 },
 };
 
 // Music-style presets: a look + an effect routing tuned to how that music is built.
@@ -467,55 +486,55 @@ function routes(map) { const o = {}; TARGETS.forEach(([t]) => { o["r_" + t] = "n
   for (const t in map) { o["r_" + t] = map[t][0]; o["a_" + t] = map[t][1]; } return o; }
 function layered(L) { return routes({ ...L.arc, ...L.texture, ...L.accent, ...L.base }); }
 const GENRES = {
-  "EDM / House": { mode:"ceiling", count:9000, speed:1.0, wind:0.1, turb:0.6, spin:0.05, trails:0.4, glow:0.9, colA:"#bfe6ff", colB:"#ffffff", hueSpread:0.1,
+  "EDM / House": { mode:"ceiling", count:9000, speed:1.0, wind:0.1, turb:0.6, trails:0.4, glow:0.9, colA:"#bfe6ff", colB:"#ffffff", hueSpread:0.1,
     onsetSens:0.5, agcWin:10, burstSize:500, bandAPos:0.16, bandAW:0.8,
     ...layered({ base:    { speed:["beat",1.1], size:["bassHit",1.2] },
                  accent:  { push:["kick",1.0], spawn:["snare",1.0] },
                  texture: { twinkle:["hat",1.3], swirl:["trebP",0.6] },
                  arc:     { glow:["build",1.2], turb:["build",1.4], bright:["loud",0.6], density:["loud",0.5], flash:["drop",0.8], hue:["drop",0.9] } }) },
-  "Techno": { mode:"vortex", count:14000, speed:1.2, wind:0, turb:0.4, spin:0.25, trails:0.55, glow:0.7, colA:"#d6e4ff", colB:"#9aa8c4", sat:0.4,
+  "Techno": { mode:"vortex", count:14000, speed:1.2, wind:0, turb:0.4, trails:0.55, glow:0.7, colA:"#d6e4ff", colB:"#9aa8c4", sat:0.4,
     onsetSens:0.55, agcWin:14, burstSize:300, bandBPos:0.80, bandBW:0.8,
     ...layered({ base:    { speed:["beat",1.2], size:["bassHit",0.9] },
                  accent:  { push:["kick",0.9], swirl:["bassP",0.6] },
                  texture: { twinkle:["hat",1.2], wind:["trebP",0.8] },
                  arc:     { glow:["change",0.9], turb:["noise",0.9], trails:["build",0.8], bright:["loud",0.5], flash:["drop",0.4] } }) },
-  "Drum & Bass": { mode:"ceiling", count:16000, speed:1.6, wind:0.3, turb:0.9, spin:0.1, trails:0.45, glow:0.8, colA:"#a6f0ff", colB:"#7a8bff", hueSpread:0.2,
+  "Drum & Bass": { mode:"ceiling", count:16000, speed:1.6, wind:0.3, turb:0.9, trails:0.45, glow:0.8, colA:"#a6f0ff", colB:"#7a8bff", hueSpread:0.2,
     onsetSens:0.6, agcWin:8, burstSize:450, bandAPos:0.15, bandAW:1.0,
     ...layered({ base:    { speed:["beat",1.0], size:["bassHit",1.4] },
                  accent:  { push:["snare",1.3], spawn:["kick",0.8] },
                  texture: { twinkle:["hat",1.4], wind:["midP",0.5] },
                  arc:     { turb:["build",1.3], glow:["loud",0.6], density:["loud",0.6], flash:["drop",0.6], hue:["drop",0.8] } }) },
-  "Hip-hop / Trap": { mode:"fall", count:7000, speed:0.7, wind:0.15, turb:0.5, spin:0.02, trails:0.35, glow:1.0, colA:"#ffd7a8", colB:"#ff9ad5", hueSpread:0.15,
+  "Hip-hop / Trap": { mode:"fall", count:7000, speed:0.7, wind:0.15, turb:0.5, trails:0.35, glow:1.0, colA:"#ffd7a8", colB:"#ff9ad5", hueSpread:0.15,
     onsetSens:0.5, agcWin:12, burstSize:350, bandAPos:0.13, bandAW:0.9,
     ...layered({ base:    { speed:["beat",0.7], size:["bassHit",1.6] },
                  accent:  { push:["kick",0.8], spin:["snare",1.4], spawn:["snare",0.7] },
                  texture: { twinkle:["hat",1.3] },
                  arc:     { bright:["loud",0.6], glow:["bassP",0.7], hue:["drop",0.6] } }) },
-  "Pop": { mode:"ceiling", count:8000, speed:0.9, wind:0.12, turb:0.6, spin:0.05, trails:0.3, glow:1.0, colA:"#ffd1f0", colB:"#c9e6ff", hueSpread:0.35, sat:1.1,
+  "Pop": { mode:"ceiling", count:8000, speed:0.9, wind:0.12, turb:0.6, trails:0.3, glow:1.0, colA:"#ffd1f0", colB:"#c9e6ff", hueSpread:0.35, sat:1.1,
     onsetSens:0.5, agcWin:12, burstSize:400,
     ...layered({ base:    { speed:["beat",0.9], size:["bassHit",0.9] },
                  accent:  { spawn:["snare",0.8], push:["kick",0.6] },
                  texture: { twinkle:["hat",0.9], swirl:["trebP",0.5] },
                  arc:     { palette:["pitch",0.5], glow:["change",0.7], bright:["mid",0.6], density:["loud",0.5], flash:["drop",0.4] } }) },
-  "Rock": { mode:"ceiling", count:10000, speed:1.0, wind:0.2, turb:0.8, spin:0.06, trails:0.3, glow:0.7, colA:"#fff1d6", colB:"#ffb38a", hueSpread:0.1,
+  "Rock": { mode:"ceiling", count:10000, speed:1.0, wind:0.2, turb:0.8, trails:0.3, glow:0.7, colA:"#fff1d6", colB:"#ffb38a", hueSpread:0.1,
     onsetSens:0.45, agcWin:10, burstSize:500,
     ...layered({ base:    { speed:["beat",1.0], size:["snare",1.1] },
                  accent:  { push:["trebP",0.8], spawn:["kick",0.6] },
                  texture: { twinkle:["hat",1.1], turb:["midP",1.0] },
                  arc:     { bright:["loud",0.8], glow:["trebP",0.7], density:["loud",0.5], flash:["drop",0.5] } }) },
-  "Jazz": { mode:"fall", count:5000, speed:0.45, wind:0.1, turb:0.7, spin:0.02, rot:0.4, trails:0.5, glow:1.1, colA:"#ffcf8a", colB:"#8ab8ff", hueSpread:0.25, bokeh:0.4,
+  "Jazz": { mode:"fall", count:5000, speed:0.45, wind:0.1, turb:0.7, rot:0.4, trails:0.5, glow:1.1, colA:"#ffcf8a", colB:"#8ab8ff", hueSpread:0.25, bokeh:0.4,
     onsetSens:0.35, agcWin:20, burstSize:150,
     ...layered({ base:    { size:["bassHit",0.8], speed:["trebP",0.5] },
                  accent:  { spawn:["snare",0.5] },
                  texture: { twinkle:["hat",1.0], swirl:["change",0.6] },
                  arc:     { palette:["pitch",0.8], glow:["tone",1.0], density:["loud",0.7], bright:["loud",0.7], turb:["noise",0.5] } }) },
-  "Ambient / Chill": { mode:"fall", count:4000, speed:0.25, wind:0.08, turb:0.4, spin:0.01, rot:0.2, trails:0.8, glow:1.4, colA:"#b9f2ff", colB:"#d9c9ff", hueCycle:0.05, hueSpread:0.3, bokeh:0.5, dof:0.7,
+  "Ambient / Chill": { mode:"fall", count:4000, speed:0.25, wind:0.08, turb:0.4, rot:0.2, trails:0.8, glow:1.4, colA:"#b9f2ff", colB:"#d9c9ff", hueCycle:0.05, hueSpread:0.3, bokeh:0.5, dof:0.7,
     onsetSens:0.3, agcWin:25, burstSize:120,
     ...layered({ base:    { size:["bass",0.5], bright:["loud",0.8], density:["loud",0.9] },
                  accent:  { glow:["change",0.8], spawn:["build",0.5] },
                  texture: { twinkle:["trebP",0.6] },
                  arc:     { palette:["tone",0.6], trails:["build",0.6] } }) },
-  "Classical": { mode:"fall", count:6000, speed:0.4, wind:0.05, turb:0.5, spin:0.01, rot:0.3, trails:0.6, glow:1.2, colA:"#fff6e0", colB:"#cfe0ff", hueSpread:0.15, bokeh:0.3,
+  "Classical": { mode:"fall", count:6000, speed:0.4, wind:0.05, turb:0.5, rot:0.3, trails:0.6, glow:1.2, colA:"#fff6e0", colB:"#cfe0ff", hueSpread:0.15, bokeh:0.3,
     onsetSens:0.3, agcWin:25, burstSize:200,
     ...layered({ base:    { bright:["loud",0.9], density:["loud",1.0], size:["bass",0.5] },
                  accent:  { spawn:["change",0.5], swirl:["change",0.5] },
@@ -1089,19 +1108,16 @@ function buildUI() {
   $("btnCopy").onclick = copySettings; $("btnPaste").onclick = showPaste; $("btnApplyPaste").onclick = applyPaste;
   $("saveName").addEventListener("keydown", e => { if (e.key === "Enter") quickSave(); });
   refreshSaves();
-  const fb = $("firePresetBtns");
-  Object.keys(FIRE_LOOKS).forEach(name => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => applyFireLook(name); fb.appendChild(b); });
-  const lb = $("leafPresetBtns");
-  Object.keys(LEAF_LOOKS).forEach(name => { const b = document.createElement("button"); b.textContent = name; b.onclick = () => applyLeafLook(name); lb.appendChild(b); });
   document.querySelectorAll("#sceneBtns button").forEach(b => {
     b.onclick = () => setScene(b.dataset.scene);
     if (REMOTE) { const c = document.createElement("span"); c.className = "cnt"; b.appendChild(c); }
   });
   if (REMOTE) buildLinkBar();
-  const pb = $("presetBtns");
-  Object.keys(PRESETS).forEach((name, i) => {
-    const b = document.createElement("button"); b.textContent = name; b.title = "Key " + (i+1);
-    b.onclick = () => applyPreset(name); pb.appendChild(b);
+  // every scene's looks: keys 1–9 pick from the looks of the scene on show
+  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", leds:"ledPresetBtns" };
+  for (const sc in LOOK_BOX) Object.keys(SCENE_LOOKS[sc]).forEach((name, i) => {
+    const b = document.createElement("button"); b.textContent = name; if (i < 9) b.title = "Key " + (i + 1);
+    b.onclick = () => applyLook(name); $(LOOK_BOX[sc]).appendChild(b);
   });
   const lamps = $("lamps");
   [["beat","Beat"],["kick","Kick"],["bassHit","Bass"],["snare","Snare"],["hat","Hat"],["bar","Bar"],["drop","Drop"]].forEach(([k, t]) => {
@@ -1149,24 +1165,82 @@ SCENE_LABELS.leds = { speed:"Drift speed", push:"Shockwave", size:"Flake width",
   twinkle:"Twinkle", hue:"Hue shift", wind:"Drift gust", flash:"Flash", turb:"Wobble", glow:"Glow", trails:"Trails", palette:"Palette turn" };
 const SCENE_HIDE_ROUTES = { rain: ["spin"], leds: ["spin", "swirl"] };   // rain streaks are angled by the wind, so spin has no effect there
 const FIRE_KEYS = ["fireHeight","fireWidth","fireFlicker","coalGlow","emberCount","emberSize","showLogs","fireCore","fireMid","fireEdge"];
+// Scene looks (fire, leaves, rain, tree, LEDs) set the scene's own controls plus its motion, look and colour,
+// starting from their defaults so a previous look leaves nothing behind. The effect routing, audio and display
+// settings are left as they are, so a "Tuned for music" routing stays in place under any look.
 const FIRE_LOOKS = {
-  "Cozy hearth":    { fireHeight:0.9, fireWidth:0.6, fireFlicker:0.4, coalGlow:1.0, emberCount:700,  emberSize:1.0, fireCore:"#ffe28a", fireMid:"#ff7a14", fireEdge:"#b81e08", turb:0.6, speed:0.9, trails:0.2, glow:0.9 },
-  "Roaring fire":   { fireHeight:1.6, fireWidth:0.95, fireFlicker:0.8, coalGlow:1.3, emberCount:2200, emberSize:1.1, fireCore:"#ffec9a", fireMid:"#ff8a1e", fireEdge:"#cc2a0a", turb:1.0, speed:1.3, trails:0.25, glow:1.1 },
-  "Embers & coals": { fireHeight:0.35, fireWidth:0.75, fireFlicker:0.3, coalGlow:2.0, emberCount:1600, emberSize:0.9, fireCore:"#ffd59a", fireMid:"#ff6a14", fireEdge:"#8a1606", turb:0.4, speed:0.6, trails:0.3, glow:1.2 },
-  "Blue gas flame": { fireHeight:0.8, fireWidth:0.55, fireFlicker:0.25, coalGlow:0.6, emberCount:300, emberSize:0.8, fireCore:"#eaf6ff", fireMid:"#3ea2ff", fireEdge:"#1a2c9e", turb:0.4, speed:1.0, trails:0.15, glow:1.0 },
-  "Party inferno":  { fireHeight:1.8, fireWidth:1.1, fireFlicker:1.0, coalGlow:1.5, emberCount:3500, emberSize:1.3, fireCore:"#fff0ff", fireMid:"#ff3df2", fireEdge:"#5a10ff", turb:1.2, speed:1.5, trails:0.4, glow:1.3 },
+  "Cozy hearth":    { fireHeight:0.9, fireWidth:0.6, fireFlicker:0.4, coalGlow:1.0, emberCount:700,  emberSize:1.0, showLogs:true, fireCore:"#ffe28a", fireMid:"#ff7a14", fireEdge:"#b81e08",
+                      speed:0.9, wind:0, turb:0.6, gust:0.3, drift:0.4, driftPeriod:120, trails:0.2, glow:0.9, bright:1.4 },
+  "Roaring fire":   { fireHeight:1.6, fireWidth:0.95, fireFlicker:0.8, coalGlow:1.3, emberCount:2200, emberSize:1.1, showLogs:true, fireCore:"#ffec9a", fireMid:"#ff8a1e", fireEdge:"#cc2a0a",
+                      speed:1.3, wind:0, turb:1.0, gust:0.6, drift:0.5, driftPeriod:60, trails:0.25, glow:1.1, bright:1.5 },
+  "Embers & coals": { fireHeight:0.35, fireWidth:0.75, fireFlicker:0.3, coalGlow:2.0, emberCount:1600, emberSize:0.9, showLogs:true, fireCore:"#ffd59a", fireMid:"#ff6a14", fireEdge:"#8a1606",
+                      speed:0.6, wind:0, turb:0.4, gust:0.2, drift:0.3, driftPeriod:180, trails:0.3, glow:1.2, bright:1.3 },
+  "Campfire breeze":{ fireHeight:1.2, fireWidth:0.8, fireFlicker:0.7, coalGlow:1.2, emberCount:2800, emberSize:1.0, showLogs:true, fireCore:"#ffe6a0", fireMid:"#ff8418", fireEdge:"#c02408",
+                      speed:1.1, wind:0.45, turb:0.9, gust:1.5, drift:0.7, driftPeriod:60, trails:0.3, glow:1.0, bright:1.4 },
+  "Blue gas flame": { fireHeight:0.8, fireWidth:0.55, fireFlicker:0.25, coalGlow:0.6, emberCount:300, emberSize:0.8, showLogs:false, fireCore:"#eaf6ff", fireMid:"#3ea2ff", fireEdge:"#1a2c9e",
+                      speed:1.0, wind:0, turb:0.4, gust:0, drift:0.15, driftPeriod:120, trails:0.15, glow:1.0, bright:1.4 },
+  "Party inferno":  { fireHeight:1.8, fireWidth:1.1, fireFlicker:1.0, coalGlow:1.5, emberCount:3500, emberSize:1.3, showLogs:true, fireCore:"#fff0ff", fireMid:"#ff3df2", fireEdge:"#5a10ff",
+                      speed:1.5, wind:0, turb:1.2, gust:1.0, drift:0.6, driftPeriod:40, trails:0.4, glow:1.3, bright:1.7, hueCycle:0.2, sat:1.3 },
 };
-function applyFireLook(name) { Object.assign(S, FIRE_LOOKS[name]); syncUI(); save(); toast(name); }
 const LEAF_KEYS = ["leafCount","leafSize","leafKind","leafTumble","leafSwing","leafDetail","leafCol1","leafCol2","leafCol3","leafCol4","leafMode"];
 const LEAF_LOOKS = {
-  "Autumn park":    { leafCount:1200, leafSize:1.0, leafKind:"0", leafTumble:1.0, leafSwing:1.0, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#e8c23a", leafCol4:"#8a4a1c", leafMode:"fall", speed:0.8, wind:0.15, turb:0.6, trails:0.0, rot:0.6 },
-  "Maple blaze":    { leafCount:900,  leafSize:1.4, leafKind:"1", leafTumble:0.8, leafSwing:1.2, leafCol1:"#d81e10", leafCol2:"#f04a12", leafCol3:"#ff9a1e", leafCol4:"#9a1408", leafMode:"fall", speed:0.7, wind:0.1,  turb:0.5, trails:0.0, rot:0.5 },
-  "Golden birch":   { leafCount:2200, leafSize:0.7, leafKind:"3", leafTumble:1.4, leafSwing:0.9, leafCol1:"#f2c430", leafCol2:"#e8a81c", leafCol3:"#fae070", leafCol4:"#b8901c", leafMode:"fall", speed:0.9, wind:0.3,  turb:0.8, trails:0.0, rot:0.9 },
-  "Windy gusts":    { leafCount:2500, leafSize:0.9, leafKind:"0", leafTumble:1.8, leafSwing:0.6, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#d8b030", leafCol4:"#6e3e18", leafMode:"fall", speed:1.6, wind:1.2,  turb:1.3, trails:0.2, rot:1.6 },
-  "Late oak":       { leafCount:1000, leafSize:1.2, leafKind:"2", leafTumble:0.9, leafSwing:1.1, leafCol1:"#8a4a1c", leafCol2:"#a8641e", leafCol3:"#c08a3a", leafCol4:"#5e3214", leafMode:"fall", speed:0.7, wind:0.1,  turb:0.5, trails:0.0, rot:0.5 },
-  "Leaf whirlwind": { leafCount:3000, leafSize:1.0, leafKind:"0", leafTumble:1.5, leafSwing:0.5, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#e8c23a", leafCol4:"#8a4a1c", leafMode:"vortex", speed:1.0, wind:0.0, turb:0.8, trails:0.15, rot:1.2 },
+  "Autumn park":    { leafCount:1200, leafSize:1.0, leafKind:"0", leafTumble:1.0, leafSwing:1.0, leafDetail:0.7, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#e8c23a", leafCol4:"#8a4a1c", leafMode:"fall",
+                      speed:0.8, wind:0.15, turb:0.6, gust:0.8, rot:0.6, drift:0.5, sporadic:0.75, trails:0, dof:0.4 },
+  "Maple blaze":    { leafCount:900,  leafSize:1.4, leafKind:"1", leafTumble:0.8, leafSwing:1.2, leafDetail:0.8, leafCol1:"#d81e10", leafCol2:"#f04a12", leafCol3:"#ff9a1e", leafCol4:"#9a1408", leafMode:"fall",
+                      speed:0.7, wind:0.1,  turb:0.5, gust:0.6, rot:0.5, drift:0.5, sporadic:0.7, trails:0, dof:0.5, sat:1.1 },
+  "Golden birch":   { leafCount:2200, leafSize:0.7, leafKind:"3", leafTumble:1.4, leafSwing:0.9, leafDetail:0.6, leafCol1:"#f2c430", leafCol2:"#e8a81c", leafCol3:"#fae070", leafCol4:"#b8901c", leafMode:"fall",
+                      speed:0.9, wind:0.3,  turb:0.8, gust:1.0, rot:0.9, drift:0.5, sporadic:0.6, trails:0, dof:0.35 },
+  "Windy gusts":    { leafCount:2500, leafSize:0.9, leafKind:"0", leafTumble:1.8, leafSwing:0.6, leafDetail:0.6, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#d8b030", leafCol4:"#6e3e18", leafMode:"fall",
+                      speed:1.6, wind:1.2,  turb:1.3, gust:1.9, rot:1.6, drift:0.7, driftPeriod:45, sporadic:0.4, trails:0.2, dof:0.3 },
+  "Late oak":       { leafCount:1000, leafSize:1.2, leafKind:"2", leafTumble:0.9, leafSwing:1.1, leafDetail:0.9, leafCol1:"#8a4a1c", leafCol2:"#a8641e", leafCol3:"#c08a3a", leafCol4:"#5e3214", leafMode:"fall",
+                      speed:0.7, wind:0.1,  turb:0.5, gust:0.5, rot:0.5, drift:0.4, sporadic:0.85, trails:0, dof:0.45, sat:0.85 },
+  "Under the canopy":{ leafCount:1500, leafSize:1.3, leafKind:"0", leafTumble:1.2, leafSwing:1.0, leafDetail:0.8, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#e8c23a", leafCol4:"#8a4a1c", leafMode:"ceiling",
+                      speed:0.6, wind:0.05, turb:0.6, gust:0.6, rot:0.7, drift:0.5, sporadic:0.6, trails:0, dof:0.75 },
+  "Leaf whirlwind": { leafCount:3000, leafSize:1.0, leafKind:"0", leafTumble:1.5, leafSwing:0.5, leafDetail:0.6, leafCol1:"#c4301a", leafCol2:"#e8801c", leafCol3:"#e8c23a", leafCol4:"#8a4a1c", leafMode:"vortex",
+                      speed:1.0, wind:0.0, turb:0.8, gust:0.4, rot:1.2, drift:0.5, sporadic:0.3, trails:0.15, dof:0.3 },
 };
-function applyLeafLook(name) { Object.assign(S, LEAF_LOOKS[name]); syncUI(); save(); toast(name); }
+const RAIN_LOOKS = {
+  "Drizzle":         { rainCount:4000,  rainLen:0.7, rainCol:"#9fbfff", rainMode:"fall", speed:0.8, wind:0.1, turb:0.2, gust:0.3, drift:0.4, sporadic:0.4, thick:0.7, glow:0.6, trails:0.2 },
+  "Downpour":        { rainCount:18000, rainLen:1.6, rainCol:"#b8d4ff", rainMode:"fall", speed:1.6, wind:0.25, turb:0.3, gust:0.8, drift:0.5, sporadic:0.6, thick:1.0, glow:0.8, trails:0.3 },
+  "Windswept storm": { rainCount:14000, rainLen:2.0, rainCol:"#8aa6d8", rainMode:"fall", speed:1.8, wind:-1.1, turb:0.6, gust:1.8, drift:0.7, driftPeriod:45, sporadic:0.5, thick:1.1, glow:0.7, trails:0.35 },
+  "Neon city rain":  { rainCount:9000,  rainLen:1.2, rainCol:"#ff5ad8", rainMode:"fall", speed:1.1, wind:0.2, turb:0.3, gust:0.6, drift:0.5, sporadic:0.3, thick:1.0, glow:1.3, bright:1.6, trails:0.45, hueSpread:0.5, hueCycle:0.1, sat:1.3 },
+  "Rain toward you": { rainCount:8000,  rainLen:1.4, rainCol:"#a6c4ff", rainMode:"ceiling", speed:1.2, wind:0.05, turb:0.3, gust:0.5, drift:0.5, sporadic:0.5, thick:0.9, glow:0.8, trails:0.3 },
+  "Storm spiral":    { rainCount:12000, rainLen:1.5, rainCol:"#a8c0ff", rainMode:"vortex", speed:1.4, wind:0, turb:0.6, gust:0.6, drift:0.5, sporadic:0.4, thick:1.0, glow:1.0, trails:0.5 },
+};
+// tree looks leave the season length and what happens at the end alone: those are the show's schedule
+const TREE_LOOKS = {
+  "True to life":    { treeSize:1.0, treeSeed:7, treeOrbit:0.15, treeLeaves:1.0, weatherAmt:1.0, treeDream:0.15, wind:0.15, gust:0.6, drift:0.4, sporadic:0.75 },
+  "Dreamy":          { treeSize:1.0, treeSeed:7, treeOrbit:0.35, treeLeaves:1.2, weatherAmt:1.2, treeDream:1.0,  wind:0.1,  gust:0.5, drift:0.6, sporadic:0.6 },
+  "Grand old tree":  { treeSize:1.4, treeSeed:7, treeOrbit:0.1,  treeLeaves:1.5, weatherAmt:1.0, treeDream:0.5,  wind:0.1,  gust:0.5, drift:0.4, sporadic:0.75 },
+  "Windswept":       { treeSize:1.0, treeSeed:7, treeOrbit:0.3,  treeLeaves:0.8, weatherAmt:1.6, treeDream:0.5,  wind:0.9,  gust:1.7, drift:0.7, sporadic:0.35 },
+  "Quiet & sparse":  { treeSize:0.9, treeSeed:7, treeOrbit:0.05, treeLeaves:0.6, weatherAmt:0.4, treeDream:0.4,  wind:0.05, gust:0.2, drift:0.3, sporadic:0.9 },
+  "Slow orbit":      { treeSize:1.0, treeSeed:7, treeOrbit:0.8,  treeLeaves:1.0, weatherAmt:1.0, treeDream:0.6,  wind:0.15, gust:0.8, drift:0.5, sporadic:0.75 },
+};
+// LED looks: the pattern and how the pixels glow. Count, layout, matrix width and on-screen length are the
+// physical strip and are never changed. Colours and motion only matter with "Own settings"; paired with
+// ❄ Snowfall they come from the snow.
+const LED_LOOKS = {
+  "Snow drift":      { ledPattern:"drift",   ledBright:0.8, ledGlow:0.8, ledSize:1.0, ledBody:true,  mode:"fall",    speed:1.0, colA:"#bfe6ff", colB:"#ffffff", hueSpread:0 },
+  "Sparkle on hits": { ledPattern:"sparkle", ledBright:0.9, ledGlow:1.1, ledSize:1.0, ledBody:true,  mode:"ceiling", speed:1.0, colA:"#cfeaff", colB:"#ffe9c4", hueSpread:0.1 },
+  "Level meter":     { ledPattern:"meter",   ledBright:0.7, ledGlow:0.5, ledSize:1.0, ledBody:true,  mode:"fall",    speed:1.0, colA:"#5effc3", colB:"#ff4a6a", hueSpread:0.3 },
+  "Soft wash":       { ledPattern:"glow",    ledBright:0.6, ledGlow:1.6, ledSize:1.2, ledBody:false, mode:"fall",    speed:0.6, colA:"#ffcf8a", colB:"#8ab8ff", hueSpread:0.25, trails:0.5 },
+  "Rainbow chase":   { ledPattern:"drift",   ledBright:0.9, ledGlow:1.0, ledSize:1.0, ledBody:false, mode:"vortex",  speed:1.4, colA:"#ff3df2", colB:"#2de2ff", hueCycle:0.35, hueSpread:0.8, sat:1.3 },
+};
+const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, leds: LED_LOOKS };
+const LOOK_GROUPS = ["Motion", "Look", "Color"];
+const LOOK_SKIP = new Set(["treePeriod", "treeLoop", "ledPair", "ledCount", "ledLayout", "ledCols", "ledSpan"]);
+function lookKeys(sc) {     // what a look owns in this scene: its own group + motion, look and colour
+  const ks = [];
+  SCHEMA.forEach(g => { if (g.items && (g.scene === sc || LOOK_GROUPS.includes(g.group))) g.items.forEach(it => { if (!LOOK_SKIP.has(it.k)) ks.push(it.k); }); });
+  return ks;
+}
+function applyLook(name) {
+  const sc = curScene(), look = (SCENE_LOOKS[sc] || {})[name];
+  if (!look) return;
+  if (sc === "snow") return applyPreset(name);
+  lookKeys(sc).forEach(k => S[k] = DEFAULTS[k]);
+  Object.assign(S, look); resetHue(); syncUI(); save(); toast(name);
+}
 const SCENE_INFO = {
   snow:   { title:"❄ Ceiling Snowfall", doc:"Ceiling Snowfall — Audio-Reactive WebGL Snowflakes", toast:"❄ Snowfall" },
   fire:   { title:"🔥 Yule Log",        doc:"Yule Log — Audio-Reactive WebGL Fire",               toast:"🔥 Yule log" },
@@ -4630,7 +4704,7 @@ addEventListener("keydown", e => {
   else if (k === "m") cycleMode();
   else if (k === "q") quickSave();
   else if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) loadSetup(+e.code.slice(5) - 1);
-  else if (/^[1-9]$/.test(k)) { const n = Object.keys(PRESETS)[+k - 1]; if (n) applyPreset(n); }
+  else if (/^[1-9]$/.test(k)) { const n = Object.keys(SCENE_LOOKS[curScene()] || {})[+k - 1]; if (n) applyLook(n); }
 });
 canvas.addEventListener("dblclick", toggleFullscreen);
 let idleT = 0;
