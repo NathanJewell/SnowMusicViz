@@ -11,8 +11,10 @@ refraction. For each pixel we keep what a renderer needs to stylise it later:
                    B = coverage (255 = terrain, 0 = sky)
   texture B (RGB)  R,G = surface normal in view space (right, up), as 0.5 + 0.5·n
                    B = ink line strength (silhouettes where a nearer ridge overlaps a farther one)
+  texture C (RGB)  R = cast shadow from the key light (1 = lit), ray-traced over the DEM
+                   G = fine curvature, B = broad curvature (0.5 flat, >0.5 convex crest, <0.5 gully)
 
-Both are written as PNGs and injected into index.html between the SISTERS_DEM markers.
+All three are written as PNGs and injected into index.html between the SISTERS_DEM markers.
 The shader in index.html does the cartoon pass (toon light bands, ink lines, layered haze,
 snow by true altitude), so the mountains still follow the seasons at runtime.
 
@@ -51,15 +53,18 @@ def args():
     a.add_argument("--ground", type=float, help="observer ground elevation, m (default: highest DEM cell within ~100 m)")
     a.add_argument("--base-km", type=float, default=22.0,
                    help="terrain nearer than this sits at or below the scene horizon")
-    a.add_argument("--width", type=int, default=2048)
-    a.add_argument("--height", type=int, default=288)
+    a.add_argument("--width", type=int, default=2560)
+    a.add_argument("--height", type=int, default=360)
     a.add_argument("--x-range", type=float, default=1.1, help="texture covers screen x in ±this")
     a.add_argument("--y-lo", type=float, default=-0.04, help="texture bottom, screen units from the horizon")
     a.add_argument("--y-hi", type=float, default=0.30, help="texture top")
-    a.add_argument("--zoom", type=int, default=12, help="DEM tile zoom (12 ≈ 27 m/px here)")
+    a.add_argument("--zoom", type=int, default=13, help="DEM tile zoom (13 ≈ 14 m/px here)")
     a.add_argument("--max-km", type=float, default=95.0)
     a.add_argument("--refraction", type=float, default=0.13)
-    a.add_argument("--smooth", type=float, default=1.6, help="DEM blur (px) before normals: simpler cartoon forms")
+    a.add_argument("--light", default="-0.8,0.36,0.48",
+                   help="key light in view space: right, up, toward the camera (the shader reads it from the bake)")
+    a.add_argument("--shadow-km", type=float, default=12.0, help="how far cast-shadow rays look for occluders")
+    a.add_argument("--smooth", type=float, default=2.0, help="DEM blur (px) before normals: simpler cartoon forms")
     a.add_argument("--html", default=os.path.join(HERE, "index.html"))
     a.add_argument("--no-inject", action="store_true")
     a.add_argument("--preview", help="write a quick flat-shaded preview PNG here")
@@ -143,16 +148,24 @@ def bearing(lat, lon, lat2, lon2):
     return math.degrees(math.atan2(y, x)) % 360
 
 
+def laplacian(a, mpp):
+    p = np.pad(a, 1, mode="edge")
+    return (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] - 4 * a) / mpp ** 2
+
+
 def main():
     A = args()
     W, H = A.width, A.height
     half_az = A.x_range * A.deg_per_unit + 1
-    # bounding box of every ray
+    # bounding box of every ray (plus room for the shadow rays)
     corners = [dest(A.lat, A.lon, A.az + s * half_az, A.max_km * 1000) for s in (-1, 0, 1)]
     lats = [A.lat] + [c[0] for c in corners]; lons = [A.lon] + [c[1] for c in corners]
-    dem = DEM(min(lats) - 0.02, max(lats) + 0.02, min(lons) - 0.02, max(lons) + 0.02, A.zoom)
-    hs = blur(dem.h, A.smooth)
-    gy, gx = np.gradient(hs, dem.mpp)            # gy: +down the image = southward
+    pad = A.shadow_km / 80 + 0.02
+    dem = DEM(min(lats) - pad, max(lats) + pad, min(lons) - pad, max(lons) + pad, A.zoom)
+    hs = blur(dem.h, A.smooth)                     # smooth forms for the toon light bands
+    gy, gx = np.gradient(hs, dem.mpp)              # gy: +down the image = southward
+    lapF = laplacian(blur(dem.h, A.smooth * 0.5), dem.mpp)    # gullies & crests
+    lapB = laplacian(blur(dem.h, A.smooth * 3.0), dem.mpp)    # big bowls & ridges (ambient occlusion)
 
     if A.ground is not None:
         ground = A.ground
@@ -162,18 +175,25 @@ def main():
     eye = ground + A.eye
     print(f"observer {A.lat:.5f},{A.lon:.5f}  ground {ground:.0f} m, eye {eye:.0f} m", file=sys.stderr)
 
+    # the key light, given in view space (right, up, toward the camera) to match the shader, turned into a world sun
+    Lv = np.array([float(v) for v in A.light.split(",")]); Lv /= np.linalg.norm(Lv)
+    t0 = math.radians(A.az)
+    Lw = Lv[0] * np.array([math.cos(t0), -math.sin(t0), 0]) + Lv[1] * np.array([0, 0, 1.0]) \
+        - Lv[2] * np.array([math.sin(t0), math.cos(t0), 0])
+    sun_el = math.asin(Lw[2]); sun_h = Lw[:2] / np.linalg.norm(Lw[:2])     # east, north
+    print(f"key light: azimuth {math.degrees(math.atan2(sun_h[0], sun_h[1])) % 360:.0f}°, "
+          f"elevation {math.degrees(sun_el):.0f}°", file=sys.stderr)
+    ss = 20.0 * 1.06 ** np.arange(200); ss = ss[ss < A.shadow_km * 1000]
+
     # rays: one per column, sampled every ~half a DEM pixel
-    step = max(10.0, dem.mpp * 0.5)
+    step = max(5.0, dem.mpp * 0.5)
     d = np.arange(300.0, A.max_km * 1000, step)
     xs = (np.arange(W) + 0.5) / W * 2 * A.x_range - A.x_range          # screen x of each column
     azs = A.az + xs * A.deg_per_unit
     drop = d ** 2 / (2 * R_EARTH) * (1 - A.refraction)
-
     ang = np.empty((W, d.size), np.float32)
-    plat = np.empty((W, d.size)); plon = np.empty((W, d.size))
     for c in range(W):
         la, lo = dest(A.lat, A.lon, azs[c], d)
-        plat[c], plon[c] = la, lo
         ang[c] = np.arctan2(dem.sample(dem.h, la, lo) - eye - drop, d)
     cmax = np.maximum.accumulate(ang, axis=1)                # horizon angle when looking past distance d
 
@@ -188,24 +208,33 @@ def main():
 
     ys = A.y_lo + (np.arange(H) + 0.5) / H * (A.y_hi - A.y_lo)       # row 0 = bottom
     thetas = theta0 + ys / k
-    depth = np.zeros((H, W)); elev = np.zeros((H, W)); nr = np.zeros((H, W)); nu = np.zeros((H, W))
+    Z = lambda: np.zeros((H, W))
+    depth, elev, nr, nu, shad, cF, cB = Z(), Z(), Z(), Z(), Z(), Z(), Z()
     cover = np.zeros((H, W), bool)
+    lat_m = 1 / R_EARTH * 180 / math.pi
     for c in range(W):
         idx = np.searchsorted(cmax[c], thetas)               # first sample whose horizon reaches θ
         hit = idx < d.size
         ii = np.minimum(idx, d.size - 1)
-        # refine between samples so contours are smooth
-        a1 = ang[c, ii]; a0 = ang[c, np.maximum(ii - 1, 0)]
+        a1 = ang[c, ii]; a0 = ang[c, np.maximum(ii - 1, 0)]  # refine between samples so contours are smooth
         f = np.clip((thetas - a0) / np.maximum(a1 - a0, 1e-9), 0, 1)
         dd = d[ii] - step * (1 - f)
-        la = plat[c, ii]; lo = plon[c, ii]
+        la, lo = dest(A.lat, A.lon, azs[c], dd)
         depth[:, c] = np.where(hit, dd, 0); cover[:, c] = hit
         elev[:, c] = dem.sample(hs, la, lo)
         gxs = dem.sample(gx, la, lo); gys = -dem.sample(gy, la, lo)    # east, north gradients
         n = np.stack([-gxs, -gys, np.ones_like(gxs)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
         t = math.radians(azs[c])
-        right = np.array([math.cos(t), -math.sin(t), 0.0])
-        nr[:, c] = n @ right; nu[:, c] = n[:, 2]
+        nr[:, c] = n @ np.array([math.cos(t), -math.sin(t), 0.0]); nu[:, c] = n[:, 2]
+        cF[:, c] = dem.sample(lapF, la, lo); cB[:, c] = dem.sample(lapB, la, lo)
+        # cast shadows: march from the hit toward the sun; soft edge grows with the distance to the occluder
+        rows = np.nonzero(hit)[0]
+        if rows.size:
+            h0 = dem.sample(dem.h, la[rows], lo[rows]) + 4.0
+            sla = la[rows, None] + sun_h[1] * ss[None] * lat_m
+            slo = lo[rows, None] + sun_h[0] * ss[None] * lat_m / np.cos(np.radians(la[rows, None]))
+            clear = h0[:, None] + ss[None] * math.tan(sun_el) - dem.sample(dem.h, sla, slo)
+            shad[rows, c] = np.clip(np.min(clear / (ss[None] * 0.035 + 8.0), axis=1), 0, 1)
 
     # ink: a pixel whose neighbour above is much farther away (or sky) is on a ridge's silhouette
     ink = np.zeros((H, W))
@@ -215,21 +244,27 @@ def main():
         ink = np.maximum(ink, jump * (1.0 if o == 1 else 0.55))
     ink = np.clip(blur(ink, 0.7) * 1.6, 0, 1)
 
+    # curvature → 0..1 around 0.5 (above 0.5 = convex crest, below = gully), scaled to this view
+    cvx = lambda lap: np.clip(0.5 - 0.5 * lap / np.percentile(np.abs(lap[cover]), 97), 0, 1)
+    cF, cB = cvx(cF), cvx(cB)
+
     # fill the sky with the values of the skyline below so texture filtering stays clean at the edge
     for c in range(W):
         col = np.nonzero(cover[:, c])[0]
         if col.size:
             t = col.max()
-            for arr in (depth, elev, nr, nu):
+            for arr in (depth, elev, nr, nu, shad, cF, cB):
                 arr[t + 1:, c] = arr[t, c]
 
     enc = lambda v, lo, hi: np.clip(np.round((v - lo) / (hi - lo) * 254 + 1), 1, 255)
+    b8 = lambda v: np.clip(np.round(v * 255), 0, 255)
     dlog = enc(np.log(np.maximum(depth, 300) / 300), 0, math.log(1000))
     imgA = np.stack([dlog, enc(elev, 900, 3300), cover * 255.0], -1)
-    imgB = np.stack([np.clip(np.round(127.5 + 127.5 * nr), 0, 255), np.clip(np.round(127.5 + 127.5 * nu), 0, 255),
-                     np.round(ink * 255)], -1)
+    imgB = np.stack([b8(0.5 + 0.5 * nr), b8(0.5 + 0.5 * nu), b8(ink)], -1)
+    q = lambda v: np.round(b8(v) / 8) * 8                     # 32 levels is plenty and compresses far better
+    imgC = np.stack([b8(shad), np.clip(q(cF), 0, 255), np.clip(q(cB), 0, 255)], -1)
     pngs = []
-    for im in (imgA, imgB):
+    for im in (imgA, imgB, imgC):
         b = io.BytesIO(); Image.fromarray(im[::-1].astype(np.uint8), "RGB").save(b, "PNG", optimize=True)
         pngs.append(base64.b64encode(b.getvalue()).decode())
 
@@ -246,16 +281,15 @@ def main():
 
     meta = dict(lat=A.lat, lon=A.lon, az=A.az, degPerUnit=A.deg_per_unit, vex=round(k * math.pi / 180 * A.deg_per_unit, 3),
                 xRange=A.x_range, yLo=A.y_lo, yHi=A.y_hi, eLo=900, eHi=3300, dLogMax=round(math.log(1000), 5), w=W, h=H,
-                peaks=marks)
+                light=[round(float(v), 4) for v in Lv], peaks=marks)
     js = ("const SISTERS_DEM = " + json.dumps(meta, separators=(",", ":"))[:-1]
-          + f',"a":"data:image/png;base64,{pngs[0]}","b":"data:image/png;base64,{pngs[1]}"}};')
-    print(f"textures: {len(pngs[0]) // 1024} KB + {len(pngs[1]) // 1024} KB base64", file=sys.stderr)
+          + "".join(f',"{key}":"data:image/png;base64,{png}"' for key, png in zip("abc", pngs)) + "};")
+    print("textures: " + " + ".join(f"{len(p) // 1024} KB" for p in pngs) + " base64", file=sys.stderr)
 
     if A.preview:
-        L = np.array([-0.55, 0.65, 0.52]); L /= np.linalg.norm(L)
         nt = np.sqrt(np.clip(1 - nr ** 2 - nu ** 2, 0, 1))
-        lam = np.clip(nr * L[0] + nu * L[1] + nt * L[2], 0, 1)
-        toon = np.where(lam > 0.62, 1.0, np.where(lam > 0.3, 0.72, 0.48))
+        lam = np.clip(nr * Lv[0] + nu * Lv[1] + nt * Lv[2], 0, 1) * np.where(shad > 0.5, 1.0, 0.35)
+        toon = np.where(lam > 0.62, 1.0, np.where(lam > 0.3, 0.72, 0.48)) * (0.8 + 0.4 * cF)
         e = np.clip((elev - 1100) / 2057, 0, 1)
         base = np.where(e[..., None] > 0.42, [0.55, 0.53, 0.6], [0.18, 0.3, 0.26])
         base = np.where((e > 0.62)[..., None], [0.97, 0.98, 1.0], base)
