@@ -2701,13 +2701,14 @@ function ensureTree() {
 // the tufts into those behind and in front of the trunk, since there is no depth buffer), pulse: music pulse
 // G: the trippy end's fast reshaping (weirdStep), neutral otherwise
 const GEO0 = { ageOff: 0, Hk: 1, twist: 0, elev: 0, Lk: 1, spin: 0, spinPh: 0, wave: 0, split: 0, wig: 0 };
+const PINE_K = 1.6;                                   // the pine's size relative to the broadleaf (and the island)
 function pineFrame(t, age, snow, yaw, pulse, G) {
   const P = TREE.def, br = TREE.br, cn = TREE.can;
   G = G || GEO0; age = Math.min(1, Math.max(0, age + G.ageOff));
   // m: broadleaf (0) → pine (1). Through autumn the broadleaf drops its leaves and pulls in its twigs; in the rain its
   // bare limbs fold up and retract while the pine sprouts whorl by whorl from the bottom; by first snow it is all pine
   const m = sstep(0.1, 0.45, age);
-  const D = sstep(0.55, 1, age), old = sstep(0.4, 0.9, age), H = (0.95 + 0.28 * sstep(0.35, 0.8, age)) * G.Hk;
+  const D = sstep(0.55, 1, age), old = sstep(0.4, 0.9, age), H = (0.95 + 0.28 * sstep(0.35, 0.8, age)) * G.Hk * PINE_K;
   const prune = 0.05 + 0.28 * sstep(0.45, 0.9, age), Lmax = (0.36 + 0.12 * old) * H / 1.2;
   const y0 = -0.47 + 0.02 * Math.sin(t * 0.5) + D * 0.05 * Math.sin(t * 0.21 + 1);
   const gy = t * 0.012, cg = Math.cos(gy), sg = Math.sin(gy), sy = Math.sin(yaw), cy = Math.cos(yaw);
@@ -2825,7 +2826,7 @@ function pineFrame(t, age, snow, yaw, pulse, G) {
         const inner = (f.tw < 0 ? (1 - f.s) * 0.9 : 0.3) + (1 - hc) * 0.15 * (1 - D);
         const exp = Math.min(1, Math.max(0, 0.5 + f.j[1] * 0.6 + 0.2 * hc)) * (0.65 + 0.35 * hc);
         const vz = -sy * (pos[0] - tc[0]) + cy * (pos[2] - tc[2]);
-        pt(pos, f.size * (1 + 0.3 * old + 0.2 * D) * mix(0.75, 1, live) * mix(0.3, 1, ew), f.rnd, 0, exp, live * ew, Math.min(1, inner), vz > 0 ? back++ : front--);
+        pt(pos, f.size * PINE_K * (1 + 0.3 * old + 0.2 * D) * mix(0.75, 1, live) * mix(0.3, 1, ew), f.rnd, 0, exp, live * ew, Math.min(1, inner), vz > 0 ? back++ : front--);
       }
     }
   }
