@@ -1941,7 +1941,7 @@ function pineFrame(t, age, snow, yaw, pulse) {
   const m = sstep(0.1, 0.45, age);
   const D = sstep(0.55, 1, age), old = sstep(0.4, 0.9, age), H = 0.95 + 0.28 * sstep(0.35, 0.8, age);
   const prune = 0.05 + 0.28 * sstep(0.45, 0.9, age), Lmax = (0.36 + 0.12 * old) * H / 1.2;
-  const y0 = -0.22 + 0.02 * Math.sin(t * 0.5) + D * 0.05 * Math.sin(t * 0.21 + 1);
+  const y0 = -0.47 + 0.02 * Math.sin(t * 0.5) + D * 0.05 * Math.sin(t * 0.21 + 1);
   const gy = t * 0.012, cg = Math.cos(gy), sg = Math.sin(gy), sy = Math.sin(yaw), cy = Math.cos(yaw);
   const mix = (a, b, f) => a + (b - a) * f;
   const trunkR = h => H * (0.042 + 0.012 * old) * Math.pow(1 - 0.92 * Math.min(1, h), 1.1) + 0.003;
@@ -3215,7 +3215,7 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform3fv(u.uFogCol, sea.fogc); gl.uniform3fv(u.uSunCol, mix3([1.0, 0.78, 0.45], [0.95, 0.95, 1.0], sea.cover));
   gl.uniform2f(u.uSunPos, 0.24, horizon + 0.34 - 0.12 * tlProgress());
   // the floating tree's soft shadow on the meadow: offset away from the sun, fainter when it is overcast or the tree drifts up
-  gl.uniform3f(u.uShadow, 0.06 * sea.sun * scale, 0.32 * (0.35 + 0.65 * sea.sun) * (1 - 0.3 * pose.D) * (1 - 2 * (pose.y0 + 0.22)), 0.24 * scale);   // higher up: fainter, softer
+  gl.uniform3f(u.uShadow, 0.06 * sea.sun * scale, 0.45 * (0.35 + 0.65 * sea.sun) * (1 - 0.3 * pose.D) * (1 - 2 * (pose.y0 + 0.47)), 0.2 * scale);
   if (u["uBands[0]"]) gl.uniform1fv(u["uBands[0]"], sea.bands);
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -3293,7 +3293,7 @@ function drawTreeScene(now, dt, vis, lean) {
   layer(sea.snow, (4000 + 14000 * heavy) * wAmt * fieldK, 0.7 + 0.3 * heavy, 0);
   gl.uniform2f(u.uDepthWin, 0, 0);
   };
-  const TREE_FRONT = 0.8;                    // depth of the tree within the weather field: ~80 % of particles fall behind it
+  const TREE_FRONT = 0.95;                   // depth of the tree within the weather field: ~95 % of particles fall behind it
   drawWeather([-1, TREE_FRONT]);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   drawPine();
