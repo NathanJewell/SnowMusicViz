@@ -49,6 +49,13 @@ Motion (side panel):
   the hits), level meter (a spectrum on a matrix), glow (a breathing colour wash).
   Choose "Own settings" under "Pairs with" to give the strip its own colours, motion and routing.
 
+Looks (Presets → Looks):
+  Every scene has its own looks; keys 1–9 pick them for the scene on show. A look sets the whole picture
+  (the scene's controls, motion incl. gustiness and base drift, depth blur, line weight, colour) from a
+  clean slate. Snow looks also bring a light routing of their own; the other scenes' looks keep whatever
+  effect routing is set (e.g. a "Tuned for music" one). Tree looks leave the season length alone, and LED
+  looks never change the strip's LED count or layout.
+
 Saving setups:
   Presets → Saved → "📁 Save to file…" writes the current scene's settings to a named .json file
   (Chrome/Edge let you pick the folder; other browsers put it in Downloads).
