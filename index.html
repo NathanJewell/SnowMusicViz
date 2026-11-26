@@ -3071,7 +3071,8 @@ function seasonStep(dt) {
   for (const key in tgt) if (typeof tgt[key] === "number") c[key] += (tgt[key] - c[key]) * k; else c[key] = c[key].map((v, j) => v + (tgt[key][j] - v) * k);
   return c;
 }
-/* ---------- the trippy end: weird effects creep in over the last third, rarely at first, then everywhere ----------
+/* ---------- the trippy end: nothing in the first third, the odd faint glimpse in the middle third (gentle effects
+   only), then the last third builds from rare episodes to everything at once ----------
    Every effect has its own episodes. They are paced in real seconds (not as a fraction of the period), so even a
    long "Sun → winter over" gets fast changes at the end, and they are a pure function of the shared clock, so every
    display showing the tree glitches together and scrubbing replays the same ones. By the last quarter each effect
@@ -3079,25 +3080,30 @@ function seasonStep(dt) {
 const WEIRD_FX = ["warp", "chroma", "kaleido", "hue", "solar", "trails", "geo", "snow", "flakes", "sky", "flashback"];
 const WEIRD_FLOOR = { warp: 0.55, chroma: 0.45, kaleido: 0.3, hue: 0.8, solar: 0, trails: 0.55, geo: 1, snow: 0.85, flakes: 1, sky: 0.9, flashback: 0 };
 const WEIRD_MAX = { solar: 0.35, kaleido: 0.8, chroma: 0.8, flashback: 1 };
+const WEIRD_GENTLE = new Set(["warp", "chroma", "hue", "trails", "sky"]);   // the only ones allowed in the middle third
 const WZ = { extra: 0, lastT: null, geo: null, spin: 0, out: null };
 const hashN = (a, b) => { let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul((b | 0) + 0x9e37, 0x165667b1); h = Math.imul(h ^ h >>> 15, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 // the season clock in seconds, plus local time while it stands still (stopped at the end), so the end keeps moving
 function weirdClock(dt) { if (WZ.lastT !== TL.t) WZ.lastT = TL.t; else WZ.extra += dt; return TL.t + WZ.extra; }
 function weirdStep(dt, prog, vis) {
   const wt = weirdClock(dt), seed = S.treeSeed | 0;
+  const hint = Math.min(1, Math.max(0, (prog - 1 / 3) * 3));       // 0 at the start of the middle third → 1 at its end
   const ramp = Math.min(1, Math.max(0, (prog - 2 / 3) * 3));       // 0 at the start of the last third → 1 at the end
   const floor = sstep(0.75, 1.0, prog);                             // the last quarter: the effects settle in to stay
   const o = { ramp, floor, wt, any: 0 };
-  // chance that an effect starts an episode in any one second: ~1 in 300 at first (one brief weird moment every
-  // ~25 s across all of them), ~1 in 3 by the end (several at once, all the time)
-  const pSlot = 1 / 300 + (1 / 3 - 1 / 300) * ramp * ramp;
+  // chance that an effect starts an episode in any one second: none in the first third; up to ~1 in 900 for the
+  // gentle ones through the middle third (a faint flicker every minute or two); then ~1 in 900 → ~1 in 3 over
+  // the last third (several at once, all the time by the end)
+  const mid = ramp <= 0;
+  const pSlot = mid ? hint / 900 : 1 / 900 + (1 / 3 - 1 / 900) * ramp * ramp;
+  const ampK = mid ? 0.3 * hint : 0.3 + 0.7 * ramp;                 // faint in the middle third, full strength at the end
   const i0 = Math.floor(wt);
   WEIRD_FX.forEach((k, ki) => {
     let e = 0;
-    if (ramp > 0) for (let i = i0 - 11; i <= i0; i++) {
+    if (hint > 0 && (!mid || WEIRD_GENTLE.has(k))) for (let i = i0 - 11; i <= i0; i++) {
       if (hashN(i * 13 + ki, seed) >= pSlot) continue;
       const len = 1.2 + 7 * hashN(i, ki + 101) * (0.35 + 0.65 * ramp);           // short glimpses first, long spells later
-      const amp = (0.35 + 0.65 * hashN(i, ki + 202)) * (0.55 + 0.45 * ramp);
+      const amp = (0.35 + 0.65 * hashN(i, ki + 202)) * ampK;
       const a = wt - i - hashN(i, ki + 303);
       if (a < 0 || a > len) continue;
       e = Math.max(e, amp * Math.min(1, a / 0.4) * Math.min(1, (len - a) / Math.min(1.5, len * 0.45)));
@@ -4429,8 +4435,9 @@ function drawTreeScene(now, dt, vis, lean) {
   const sea0 = seasonStep(dt), asp = fboW / fboH, wAmt = +S.weatherAmt, prog = tlProgress();
   // the last third gets weird (see weirdStep): the season state is bent on a copy, the pine is reshaped fast
   const W = weirdStep(dt, prog, vis), sea = weirdSeason(sea0, W);
-  // realistic → dreamlike: nothing trippy until ~55 % of the period, fully dreamlike at the end
-  const trip = sstep(0.55, 1.0, prog); SEA.trip = trip;
+  // realistic → dreamlike: nothing trippy in the first third, a faint hint (≤ 0.1) through the middle third,
+  // then all the way to fully dreamlike over the last third
+  const trip = 0.1 * sstep(1 / 3, 2 / 3, prog) + 0.9 * sstep(2 / 3, 1.0, prog); SEA.trip = trip;
   const react = 0.35 + 0.65 * trip;                                   // music reactivity is restrained early on
   const dream = Math.min(1, S.treeDream * (0.3 + 0.7 * trip) + 0.25 * trip);
   const pulse = 1 + (vis.pulse - 1) * react, bright = 1 + (vis.brightMul - 1) * react;
