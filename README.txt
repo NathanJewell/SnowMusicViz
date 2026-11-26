@@ -69,3 +69,9 @@ Seasons tree (🌳):
   tiers and trunk drums in the dreamlike end. "Tree shape" picks the seed; "Canopy fullness" thins it. A wandering temperature decides rain vs snow and builds or melts the snow on
   the ground, the branches and the mountains (about 12 °C colder at the summits).
   With a source tab open, every display showing the tree follows the same clock.
+  Weather episodes (longer periods): from about 20 min up (full strength from ~45 min) shorter weather plays over
+  the season arc, timed in real minutes so a longer period gets more of it, and concentrated in the middle half:
+  3–14 min regimes (warm spells / chinook thaws that melt the ridges out, dry high pressure with precipitation
+  near zero, valley-fog inversions with sun and melt on the ridges, cold snaps, storm cycles, windstorms that
+  strip snow off the summits) and 0.4–2.5 min flickers (sun breaks, squalls, calms, gusts, lulls). The current
+  one is named after the season in the status bar. The default 15 min period has none.
