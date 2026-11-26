@@ -1953,7 +1953,13 @@ void main(){ o = vec4(0.0, 0.0, 0.0, uFade); }`;
 // ---------------- Seasons tree: shared camera + wind sway (branches and canopy move together)
 const GLSL_TREE = `
 uniform float uTime, uAspect, uYaw, uPitch, uDist, uFocal, uCamY, uWind, uWindLean, uScale, uSwayT, uLift;
+uniform vec2 uTripT;             // the trippy end: x breathing (scale − 1, about the crown's middle), y rocking angle (about the island)
 vec3 sway(vec3 p) {
+  if (uTripT.x != 0.0 || uTripT.y != 0.0) {
+    float cb = -0.1 * uScale, cr = -0.5 * uScale, ca = cos(uTripT.y), sa = sin(uTripT.y);
+    p.y = cb + (p.y - cb) * (1.0 + uTripT.x); p.xz *= 1.0 + uTripT.x;
+    vec2 d = vec2(p.x, p.y - cr); p.xy = vec2(ca * d.x - sa * d.y, cr + sa * d.x + ca * d.y);
+  }
   float h = clamp((p.y + 0.9 * uScale) / (1.7 * uScale), 0.0, 1.6), h2 = h * h;
   float s = sin(uSwayT * 1.1 + p.z * 2.3 + p.x * 0.7) * 0.6 + sin(uSwayT * 2.3 + p.x * 4.1) * 0.3 + sin(uSwayT * 0.43) * 0.5;
   p.x += h2 * uScale * (uWindLean * 0.09 + uWind * 0.04 * s);
@@ -2700,7 +2706,7 @@ function ensureTree() {
 // pose the pine for this frame. age: eased 0..1 timeline position, snow: snow cover, yaw: camera yaw (to split
 // the tufts into those behind and in front of the trunk, since there is no depth buffer), pulse: music pulse
 // G: the trippy end's fast reshaping (weirdStep), neutral otherwise
-const GEO0 = { ageOff: 0, Hk: 1, twist: 0, elev: 0, Lk: 1, spin: 0, spinPh: 0, wave: 0, split: 0, wig: 0 };
+const GEO0 = { ageOff: 0, Hk: 1, twist: 0, elev: 0, Lk: 1, spin: 0, spinPh: 0, wave: 0, split: 0, wig: 0, rot: 0 };
 const PINE_K = 1.6;                                   // the pine's size relative to the broadleaf (and the island)
 function pineFrame(t, age, snow, yaw, pulse, G) {
   const P = TREE.def, br = TREE.br, cn = TREE.can;
@@ -2711,7 +2717,7 @@ function pineFrame(t, age, snow, yaw, pulse, G) {
   const D = sstep(0.55, 1, age), old = sstep(0.4, 0.9, age), H = (0.95 + 0.28 * sstep(0.35, 0.8, age)) * G.Hk * PINE_K;
   const prune = 0.05 + 0.28 * sstep(0.45, 0.9, age), Lmax = (0.36 + 0.12 * old) * H / 1.2;
   const y0 = -0.47 + 0.02 * Math.sin(t * 0.5) + D * 0.05 * Math.sin(t * 0.21 + 1);
-  const gy = t * 0.012, cg = Math.cos(gy), sg = Math.sin(gy), sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const gy = t * 0.012 + (G.rot || 0), cg = Math.cos(gy), sg = Math.sin(gy), sy = Math.sin(yaw), cy = Math.cos(yaw);
   const mix = (a, b, f) => a + (b - a) * f;
   const trunkR = h => H * (0.042 + 0.012 * old) * Math.pow(1 - 0.92 * Math.min(1, h), 1.1) + 0.003;
   const rotY = (x, y, z) => [x * cg - z * sg, y, x * sg + z * cg];
@@ -3071,66 +3077,104 @@ function seasonStep(dt) {
   for (const key in tgt) if (typeof tgt[key] === "number") c[key] += (tgt[key] - c[key]) * k; else c[key] = c[key].map((v, j) => v + (tgt[key][j] - v) * k);
   return c;
 }
-/* ---------- the trippy end: nothing in the first third, the odd faint glimpse in the middle third (gentle effects
-   only), then the last third builds from rare episodes to everything at once ----------
-   Every effect has its own episodes. They are paced in real seconds (not as a fraction of the period), so even a
-   long "Sun → winter over" gets fast changes at the end, and they are a pure function of the shared clock, so every
-   display showing the tree glitches together and scrubbing replays the same ones. By the last quarter each effect
-   also has a floor that rises to its full "trippy" level at the end. */
-const WEIRD_FX = ["warp", "chroma", "kaleido", "hue", "solar", "trails", "geo", "snow", "flakes", "sky", "flashback"];
-const WEIRD_FLOOR = { warp: 0.55, chroma: 0.45, kaleido: 0.3, hue: 0.8, solar: 0, trails: 0.55, geo: 1, snow: 0.85, flakes: 1, sky: 0.9, flashback: 0 };
-const WEIRD_MAX = { solar: 0.35, kaleido: 0.8, chroma: 0.8, flashback: 1 };
-const WEIRD_GENTLE = new Set(["warp", "chroma", "hue", "trails", "sky"]);   // the only ones allowed in the middle third
-const WZ = { extra: 0, lastT: null, geo: null, spin: 0, out: null };
+/* ---------- the trippy end: weird effects creep in over the last third, layered in three tiers ----------
+   1. constant: once the last third starts, the tree is always alive and it grows stronger to the end: it breathes,
+      turns steadily, rocks side to side on its island, ripples up the crown, writhes, and is reshaped 10 → 100
+      times a minute; the colour, sky and snow cover drift gently.
+   2. bursts: one at a time, never overlapping (each in its own 6 s window): a deluge of snow and crystal flakes, a
+      fast spin, the old broadleaf flashing back, the snowline racing, a lurid sky, a smear of trails, a hue swing.
+   3. peaks: rare, and everything together: the screen warps, splits and folds into a kaleidoscope, the colours
+      solarise, the tree whirls and every whorl turns its own way, and the reshaping runs flat out.
+   All paced in real seconds (not as a fraction of the period), so even a long "Sun → winter over" gets fast changes
+   at the end, and every tier is a pure function of the shared clock, so every display showing the tree glitches
+   together and scrubbing replays the same ones. */
+const WEIRD_FX = ["warp", "chroma", "kaleido", "hue", "solar", "trails", "geo", "snow", "flakes", "sky", "flashback", "precip", "spin", "breath", "rock"];
+const WEIRD_GENTLE = ["warp", "chroma", "hue", "trails", "sky"];   // the only ones allowed in the middle third
+const WEIRD_BURSTS = ["precip", "spin", "flashback", "snow", "sky", "trails", "hue", "precip", "spin"];   // precip and spin come up most
+const WZ = { extra: 0, lastT: null, geo: null, rot: 0, spin: 0, out: null };
 const hashN = (a, b) => { let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul((b | 0) + 0x9e37, 0x165667b1); h = Math.imul(h ^ h >>> 15, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 // the season clock in seconds, plus local time while it stands still (stopped at the end), so the end keeps moving
 function weirdClock(dt) { if (WZ.lastT !== TL.t) WZ.lastT = TL.t; else WZ.extra += dt; return TL.t + WZ.extra; }
+// an episode's envelope at age a of len seconds: quick attack, softer release
+const weirdEnv = (a, len, att) => a < 0 || a > len ? 0 : Math.min(1, a / att) * Math.min(1, (len - a) / Math.min(1.5, len * 0.4));
 function weirdStep(dt, prog, vis) {
   const wt = weirdClock(dt), seed = S.treeSeed | 0;
   const hint = Math.min(1, Math.max(0, (prog - 1 / 3) * 3));       // 0 at the start of the middle third → 1 at its end
   const ramp = Math.min(1, Math.max(0, (prog - 2 / 3) * 3));       // 0 at the start of the last third → 1 at the end
-  const floor = sstep(0.75, 1.0, prog);                             // the last quarter: the effects settle in to stay
-  const o = { ramp, floor, wt, any: 0 };
-  // chance that an effect starts an episode in any one second: none in the first third; up to ~1 in 900 for the
-  // gentle ones through the middle third (a faint flicker every minute or two); then ~1 in 900 → ~1 in 3 over
-  // the last third (several at once, all the time by the end)
-  const mid = ramp <= 0;
-  const pSlot = mid ? hint / 900 : 1 / 900 + (1 / 3 - 1 / 900) * ramp * ramp;
-  const ampK = mid ? 0.3 * hint : 0.3 + 0.7 * ramp;                 // faint in the middle third, full strength at the end
-  const i0 = Math.floor(wt);
-  WEIRD_FX.forEach((k, ki) => {
-    let e = 0;
-    if (hint > 0 && (!mid || WEIRD_GENTLE.has(k))) for (let i = i0 - 11; i <= i0; i++) {
-      if (hashN(i * 13 + ki, seed) >= pSlot) continue;
-      const len = 1.2 + 7 * hashN(i, ki + 101) * (0.35 + 0.65 * ramp);           // short glimpses first, long spells later
-      const amp = (0.35 + 0.65 * hashN(i, ki + 202)) * ampK;
-      const a = wt - i - hashN(i, ki + 303);
-      if (a < 0 || a > len) continue;
-      e = Math.max(e, amp * Math.min(1, a / 0.4) * Math.min(1, (len - a) / Math.min(1.5, len * 0.45)));
+  const c = ramp > 0 ? sstep(0, 0.2, ramp) * (0.45 + 0.55 * ramp) : 0;   // tier 1: settles in fast, then keeps growing
+  const o = { ramp, c, wt, any: 0 };
+  for (const k of WEIRD_FX) o[k] = 0;
+  if (ramp <= 0 && hint > 0) {
+    // the middle third: the odd faint glimpse of the gentle effects only, ~1 in 900 per effect per second at most
+    WEIRD_GENTLE.forEach(k => {
+      const ki = WEIRD_FX.indexOf(k);
+      for (let i = Math.floor(wt) - 4; i <= Math.floor(wt); i++) {
+        if (hashN(i * 13 + ki, seed) >= hint / 900) continue;
+        const len = 1.2 + 2.5 * hashN(i, ki + 101), amp = (0.35 + 0.65 * hashN(i, ki + 202)) * 0.3 * hint;
+        o[k] = Math.max(o[k], amp * weirdEnv(wt - i - hashN(i, ki + 303), len, 0.4));
+      }
+    });
+  }
+  if (ramp > 0) {
+    // tier 3, peaks: 20 s windows, ~1 in 8 at first → ~2 in 3 at the end, each 4–10 s
+    const PW = 20, pw = Math.floor(wt / PW);
+    let pk = 0, kal = 0;
+    for (let i = pw - 1; i <= pw; i++) {
+      if (hashN(i, seed + 4001) >= 0.12 + 0.5 * ramp * ramp) continue;
+      const len = 4 + 6 * hashN(i, seed + 4002) * (0.4 + 0.6 * ramp), off = (PW - len) * hashN(i, seed + 4003);
+      const e = (0.6 + 0.4 * hashN(i, seed + 4004)) * (0.6 + 0.4 * ramp) * weirdEnv(wt - i * PW - off, len, 0.8);
+      if (e > pk) { pk = e; kal = hashN(i, seed + 4005) < 0.35 ? 1 : 0; }   // only some peaks fold into a kaleidoscope
     }
-    o[k] = Math.min(WEIRD_MAX[k] ?? 1, Math.max(e, floor * WEIRD_FLOOR[k]));
-    if (WZ.out) o[k] = Math.max(o[k], WZ.out[k] * Math.exp(-dt / (0.25 + 3 * (1 - ramp))));   // eases out (slowly after a loop back to the sun)
+    o.peak = pk;
+    // tier 2, bursts: one per 6 s window at most (rare at first, most windows by the end), 1.5–4.5 s, a 0.8 s gap
+    const BW = 6, bw = Math.floor(wt / BW);
+    if (hashN(bw, seed + 5001) < 0.1 + 0.75 * ramp) {
+      const kind = WEIRD_BURSTS[Math.floor(hashN(bw, seed + 5002) * WEIRD_BURSTS.length)];
+      const len = 1.5 + 3 * hashN(bw, seed + 5003), off = (BW - 0.8 - len) * hashN(bw, seed + 5004);
+      const e = (0.7 + 0.3 * hashN(bw, seed + 5005)) * (0.6 + 0.4 * ramp) * weirdEnv(wt - bw * BW - off, len, 0.3);
+      o[kind] = e; o.burst = kind; o.burstE = e;
+    }
+    // tier 1 + the bursts + the peaks, per effect
+    const mx = (k, v) => { o[k] = Math.min(1, Math.max(o[k], v)); };
+    mx("hue", 0.45 * c); mx("sky", 0.45 * c); mx("snow", 0.4 * c); mx("flakes", 0.35 * c); mx("trails", 0.3 * c);
+    mx("geo", c); mx("breath", c); mx("rock", c);
+    mx("warp", pk); mx("chroma", 0.8 * pk); mx("kaleido", 0.8 * pk * kal); o.solar = 0.35 * pk;
+    mx("hue", pk); mx("trails", 0.6 * pk); mx("geo", pk); mx("spin", 0.5 * pk); mx("flakes", 0.6 * pk);
+    o.flashback = Math.min(1, o.flashback);
+  }
+  WEIRD_FX.forEach(k => {
+    if (WZ.out) o[k] = Math.max(o[k], (WZ.out[k] || 0) * Math.exp(-dt / (0.25 + 3 * (1 - ramp))));   // eases out (slowly after a loop back to the sun)
     o.any = Math.max(o.any, o[k]);
   });
-  // the music shoves the warp and the colour around once the weirdness has started
-  o.warp = Math.min(1, o.warp + ramp * 0.5 * Math.min(1.5, vis.push || 0));
+  o.peak = o.peak || 0;
+  // the music nudges the warp (only a little outside the peaks) and the colour once the weirdness has started
+  o.warp = Math.min(1, o.warp + ramp * (0.12 + 0.4 * o.peak) * Math.min(1.5, vis.push || 0));
   o.hue = Math.min(1, o.hue + ramp * 0.3 * Math.min(1, vis.flash || 0));
-  // the pine's shape: a new random pose every 2.5 s (more and more of them as "geo" rises), reached in under a second
+  // the whole tree: breathing (and beating with the music), rocking side to side on its island
+  const br = o.breath, rk = o.rock;
+  o.breathK = br * (0.09 * Math.sin(wt * 2.4 + Math.sin(wt * 0.37) * 1.5) + 0.05 * Math.sin(wt * 5.3) + 0.12 * Math.min(1, Math.max(0, (vis.pulse || 1) - 1)));
+  o.rockA = rk * (0.2 * Math.sin(wt * 1.15 + 0.6 * Math.sin(wt * 0.21)) + 0.07 * Math.sin(wt * 2.9 + 1));
+  o.margin = 0.14 * br + 0.35 * rk;                                // shrink the fit a little so neither leaves the window
+  // the pine's shape: a new random pose 10 → 100 times a minute (flat out in a peak), each reached almost at once
   const g = o.geo, G = WZ.geo || (WZ.geo = { ageOff: 0, Hk: 1, twist: 0, elev: 0, Lk: 1, spin: 0, wave: 0, split: 0, wig: 0 });
-  const T = 2.5, j0 = Math.floor(wt / T);
+  const rate = Math.min(100, 10 + 90 * Math.pow(ramp, 1.2) + 100 * o.peak), T = 0.6, j0 = Math.floor(wt / T);
   let j = -1;
-  for (let i = j0; i > j0 - 4; i--) if (hashN(i, seed + 777) < 0.15 + 0.85 * g) { j = i; break; }
+  for (let i = j0; i > j0 - 120; i--) if (hashN(i, seed + 777) < rate / 100) { j = i; break; }
   const h = n => j < 0 ? 0.5 : hashN(j, seed + 900 + n);
-  const fb = o.flashback;                                           // flashback: the old broadleaf reappears
+  const fb = o.flashback, gm = g * (0.55 + 0.45 * o.peak);        // flashback: the old broadleaf reappears
   const tgt = {
-    ageOff: -0.75 * fb + g * (h(0) - 0.5) * 0.5,                   // younger upswept cone ↔ older flat crown
-    Hk: 1 + g * (h(1) - 0.4) * 0.9, twist: g * (h(2) - 0.5) * 5, elev: g * (h(3) - 0.5) * 1.3,
-    Lk: 1 + g * (h(4) - 0.4) * 1.1, spin: g * (h(5) - 0.5) * 3, wave: g * h(6), split: g * h(7), wig: g * h(8),
+    // kept modest (the tree should stay recognisably itself even at 100 poses a minute); the peaks push further
+    ageOff: -0.75 * fb + gm * (h(0) - 0.5) * 0.3,                  // younger upswept cone ↔ older flat crown
+    Hk: 1 + gm * (h(1) - 0.4) * 0.45, twist: gm * (h(2) - 0.5) * 2.5, elev: gm * (h(3) - 0.5) * 0.7,
+    Lk: 1 + gm * (h(4) - 0.4) * 0.55, spin: g * (h(5) - 0.5) * 3 * (1 + 2 * o.peak), wave: g * (0.35 + 0.4 * h(6)), split: gm * 0.6 * h(7), wig: g * (0.3 + 0.5 * h(8)),
   };
-  const kk = 1 - Math.exp(-dt / (0.9 - 0.5 * g));
+  const kk = 1 - Math.exp(-dt / Math.min(0.9, 18 / rate));
   for (const key in tgt) G[key] += (tgt[key] - G[key]) * kk;
+  // turning: a steady turn (tier 1), fast spins (bursts) and whirling (peaks), the way fixed by the burst
+  const dir = hashN(Math.floor(wt / 6), seed + 5006) < 0.7 ? 1 : -1;
+  WZ.rot += dt * (0.35 * c * (1 + 0.4 * Math.sin(wt * 0.07)) + 7 * o.spin * o.spin * dir);
   WZ.spin += dt * G.spin;
-  G.spinPh = WZ.spin; G.wt = wt;
+  G.rot = WZ.rot; G.spinPh = WZ.spin; G.wt = wt;
   return WZ.out = o;
 }
 // the weirdness applied to the season state, on a copy: snow cover, the snowline and the sky race about in seconds
@@ -4461,7 +4505,7 @@ function drawTreeScene(now, dt, vis, lean) {
   const WL = windowLayout(asp), leafPx = 0.026 * Math.max(0.7, S.treeLeaves) * Math.sqrt(pulse);
   const tb = treeBounds(scale * FIT.k, FIT.lift, yaw, pitch, dist, focal, camY, leafPx, sea.foliage * Math.min(1, S.treeLeaves));
   if (tb.yt > tb.yb) {
-    const ratio = Math.min(WL.halfW / Math.max(1e-3, tb.xm), 2 * WL.halfH / Math.max(1e-3, tb.yt - tb.yb));
+    const ratio = Math.min(WL.halfW / Math.max(1e-3, tb.xm), 2 * WL.halfH / Math.max(1e-3, tb.yt - tb.yb)) / (1 + (W.margin || 0));
     const kT = Math.min(1, Math.max(0.3, FIT.k * ratio)), lT = FIT.lift - (tb.yt + tb.yb) / 2 * dist / focal;   // centre → viewport middle
     const fk = FIT.init ? 1 - Math.exp(-dt / 1.2) : 1; FIT.init = true;
     FIT.k += (kT - FIT.k) * fk; FIT.lift += (lT - FIT.lift) * fk;
@@ -4506,6 +4550,7 @@ function drawTreeScene(now, dt, vis, lean) {
     gl.uniform1f(u.uTime, now); gl.uniform1f(u.uAspect, asp); gl.uniform1f(u.uYaw, yaw);
     gl.uniform1f(u.uPitch, pitch); gl.uniform1f(u.uDist, dist); gl.uniform1f(u.uFocal, focal); gl.uniform1f(u.uCamY, camY);
     gl.uniform1f(u.uWind, windEff); gl.uniform1f(u.uWindLean, windEff * wdir * 0.8); gl.uniform1f(u.uScale, tScale); gl.uniform1f(u.uSwayT, SEA.swayT); gl.uniform1f(u.uLift, FIT.lift);
+    gl.uniform2f(u.uTripT, W.breathK || 0, W.rockA || 0);
   };
   // 2–3. the tree, painter's order (no depth buffer): roots, tufts behind the trunk, trunk, island, limbs, tufts in front
   const brown = sea.brown, leafCols = TREE_LEAF_COLS.map(c => mix3(c, [0.36, 0.22, 0.10], Math.max(0, brown - 0.5) * 0.9));
@@ -4538,6 +4583,7 @@ function drawTreeScene(now, dt, vis, lean) {
 
   // 4. weather: falling leaves, rain and snow cross-fade (each fades a random subset in or out, never all at once).
   //    Drawn in two depth slices around the tree, so it stands in front of most of the weather.
+  const heavy = sstep(0.34, 1.0, prog);   // snow: heavier and bigger as winter deepens
   const drawWeather = (win) => {
   u = progP.u; gl.useProgram(progP.p);
   gl.uniform2f(u.uDepthWin, win[0], win[1]);
@@ -4555,6 +4601,7 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform1f(u.uPush, vis.push * 0.5 * react); gl.uniform1f(u.uLean, -windEff * wdir * 1.4);
   gl.bindVertexArray(vao);
   // each layer: the base field, then its density surges (weighted by how present that weather is)
+  // (a layer's particle count is capped at MAX_PARTICLES; see the coverage budget below for how many are in front)
   const layer = (w, count, k, sporadic) => {
     gl.uniform1f(u.uPhaseK, k); gl.uniform1f(u.uPatchy, sporadic ? 0.8 * (+S.sporadic || 0) : 0);
     const ws = w * (0.5 + 0.5 * react); w *= dens * (sporadic || 1);
@@ -4572,16 +4619,14 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform3fv(u.uColA, L.map((v, i) => v * [0.55, 0.65, 0.85][i])); gl.uniform3fv(u.uColB, L.map(v => v * 0.8)); gl.uniform1f(u.uThick, 0.8);
   layer(sea.rain, 7000 * wAmt * fieldK, 4.5, vis.rainDens);
   // snow: small and sparse at first, heavier and bigger as winter deepens; sparkles in the dreamlike end
-  const heavy = sstep(0.34, 1.0, prog);
   gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uSize, 0.4 + 0.4 * heavy); gl.uniform1f(u.uPhase, V.phase * (0.7 + 0.3 * heavy)); gl.uniform1f(u.uTwinkle, vis.twinkle * 0.5 * react + 0.8 * trip);
   gl.uniform1f(u.uBokeh, 0.3 + 0.5 * dream); gl.uniform1f(u.uDetail, 0.6); gl.uniform1f(u.uThick, 1.0);
   gl.uniform3fv(u.uColA, mix3([0.85, 0.92, 1.05], L, 0.3)); gl.uniform3fv(u.uColB, [1, 1, 1]);
-  layer(sea.snow * (1 - 0.75 * W.flakes), (4000 + 14000 * heavy) * wAmt * fieldK, 0.7 + 0.3 * heavy, 0);
+  layer(snowW, snowN, 0.7 + 0.3 * heavy, 0);
   gl.uniform2f(u.uDepthWin, 0, 0);
   // the trippy end: the Snowfall scene's crystal flakes take over, rushing at you (ceiling) or spiralling down a
   // tunnel (vortex), in shifting neon. In front of the tree only.
-  const fl = W.flakes * Math.min(1.2, wAmt);
-  if (fl > 0.01 && win[0] > 0) {
+  if (fl > 0.01) {
     const SN = CFG.scenes.snow || DEFAULTS, vort = 0.5 + 0.5 * Math.sin(W.wt * 0.09 + 1.3);
     const cA = srgb2lin(hex2rgb(SN.colA || "#bfe6ff")), cB = srgb2lin(hex2rgb(SN.colB || "#ffffff"));
     gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uPatchy, 0); gl.uniform1f(u.uPhaseK, 1);
@@ -4590,15 +4635,36 @@ function drawTreeScene(now, dt, vis, lean) {
     gl.uniform1f(u.uDof, 0.35); gl.uniform1f(u.uTwinkle, 0.5 + 0.5 * vis.twinkle);
     gl.uniform1f(u.uHue, W.wt * 0.03 + vis.hue * 0.5); gl.uniform1f(u.uHueSpread, 0.4 + 0.6 * fl);
     gl.uniform3fv(u.uColA, mix3(cA, [1.0, 0.25, 0.9], 0.7 * fl).map(v => v * 0.7)); gl.uniform3fv(u.uColB, mix3(cB, [0.15, 0.9, 1.0], 0.7 * fl).map(v => v * 0.7));
+    // split by particle: the first share passes behind the tree, the rest (flakeFront of them) rush past in front
+    const nB = Math.round(flN * (1 - flakeFront)), [a, b] = win[0] > 0 ? [nB, flN - nB] : [0, nB];
     for (const [mode, w] of [[0, 1 - vort], [2, vort]]) {
-      if (fl * w < 0.02) continue;
+      if (fl * w < 0.02 || b < 1) continue;
       gl.uniform1i(u.uMode, mode); gl.uniform1f(u.uDensity, Math.min(1, fl * w));
-      gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, (1200 + 3800 * fl) * fieldK | 0));
+      gl.drawArrays(gl.POINTS, a, b);
     }
     gl.uniform1i(u.uMode, 1);
   }
   };
-  const TREE_FRONT = 0.95;                   // depth of the tree within the weather field: ~95 % of particles fall behind it
+  // the tree stays on top: whatever the weather, the particles drawn in front of it should never cover more than ~a
+  // quarter of it. Each sprite's expected share of the screen (its size per the particle shader, a soft disc about
+  // half its square, ×2 for safety) times the visible count gives the cover if all were in front; the share
+  // in front shrinks to fit the budget. Wall mode: the sprite is uSize·0.022·depth of the screen height and the
+  // field is (2·fieldR)² of which the screen is 2·asp × 2; ceiling / vortex: on-screen count × area is about the
+  // same at every distance, 0.68·(uSize·0.0085)² per flake.
+  const COVER_MAX = 0.25, sizeK = 0.85 * 0.25 * 0.785 * 2;
+  const wallA = sz => sizeK * (sz * 0.022) ** 2 / (fieldR * fieldR), ceilA = sz => sizeK * 0.68 * (sz * 0.0085) ** 2;
+  const vis1 = (w, n) => Math.min(1, w * dens) * Math.min(MAX_PARTICLES, n);
+  const snowW = Math.min(1, sea.snow * (1 - 0.75 * W.flakes) + 1.2 * W.precip);
+  const snowN = (4000 + 14000 * heavy) * wAmt * fieldK * (1 + 3 * W.precip);
+  const fl = Math.min(1.5, (W.flakes + 0.6 * W.precip) * Math.min(1.2, wAmt));
+  const flN = Math.min(MAX_PARTICLES, (1200 + 3800 * fl) * (1 + 1.5 * W.precip) * fieldK | 0);
+  const flSize = (+(CFG.scenes.snow || DEFAULTS).size || 1) * (0.7 + 0.3 * Math.min(1, fl));
+  const wallLoad = vis1(sea.leafFall * (vis.leafDens || 1), 650 * wAmt * fieldK) * wallA(0.8 * 2.6) + vis1(sea.rain * (vis.rainDens || 1), 7000 * wAmt * fieldK) * wallA(1.2)
+    + vis1(snowW, snowN) * wallA(0.4 + 0.4 * heavy);
+  const flakeLoad = fl > 0.01 ? Math.min(1, fl) * flN * ceilA(flSize) : 0;
+  const want = 0.05 * wallLoad + 0.6 * flakeLoad, fit = want > COVER_MAX ? COVER_MAX / want : 1;   // usually: 5 % of the field, 60 % of the flakes
+  const flakeFront = 0.6 * fit, TREE_FRONT = 1 - 0.05 * fit;   // depth of the tree within the weather field
+  SEA.weatherCover = { wall: wallLoad, flake: flakeLoad, front: want * fit };
   drawWeather([-1, TREE_FRONT]);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   drawPine();
@@ -4698,7 +4764,7 @@ function finishFrame(now, dt, vis) {
   gl.uniform1f(c.uExposure, ledSc ? 1.7 : S.bright * (expTr > 0 ? (1 - expTr * 0.6) : 1));
   const Wt = treeSc && WZ.out ? WZ.out : null;             // the trippy end's screen effects
   gl.uniform4f(c.uTripA, Wt ? Wt.warp : 0, Wt ? Wt.chroma : 0, Wt ? Wt.kaleido : 0, Wt ? Wt.hue * 0.7 : 0);
-  gl.uniform3f(c.uTripB, Wt ? Wt.solar : 0, Wt ? Wt.wt : 0, Wt ? Math.max(Wt.warp, Wt.geo * 0.5) : 0);
+  gl.uniform3f(c.uTripB, Wt ? Wt.solar : 0, Wt ? Wt.wt : 0, Wt ? Math.max(Wt.warp, Wt.geo * 0.3) : 0);
   gl.uniform2f(c.uFlip, S.flipX ? 1 : 0, S.flipY ? 1 : 0);
   gl.uniform2f(c.uRes, canvas.width, canvas.height);
   gl.uniform1f(c.uEdge, treeSc || ledSc ? 0 : S.edgeFade); gl.uniform1f(c.uEdgeHard, S.edgeHard); gl.uniform1f(c.uEdgeRound, S.edgeRound);
