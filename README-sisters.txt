@@ -11,8 +11,10 @@ What it is
   gets bright wind-carved crests, an inked snowline and a little sparkle, forest → red cinder → grey andesite by true altitude
   (treeline ≈ 2000 m), snow from the season model at the true elevation, and haze by true distance.
   Projection: flat (orthographic) by default — parallel rays along 281°, so each mountain keeps its true
-  width whatever its distance (wider than the perspective panorama). 5 km per screen-height unit
-  (--km-per-unit; smaller = wider), rays tilted down 1.43° (--look-down-deg) ≈ seen from 1000 m higher.
+  width whatever its distance (broader than in the perspective panorama). 6.8 km per screen-height unit,
+  centred 0.29 km right (--km-per-unit, --center-km), puts Broken Top and North Sister where the panorama had
+  them, so the same mountains are in view; a smaller --km-per-unit zooms in. Rays tilt down 1.43°
+  (--look-down-deg) ≈ seen from 1000 m higher.
   --projection panorama gives the old perspective view (peaks at their real bearings: Broken Top 274.8°,
   South Sister 277.5°, Middle 284.3°, North 287.3°; --eye raises the observer there).
   The highest summit sits at --summit-y (0.215) above the horizon. Comparison images are in previews/.
@@ -30,8 +32,8 @@ Window frame (install_window_frame.py)
 
 Re-render from another viewpoint (needs: pip install numpy pillow)
   python3 sisters_viewshed.py --lat 44.0582 --lon -121.3153            # e.g. Drake Park
-  python3 sisters_viewshed.py --look-down-deg 1.43 --preview p.png     # the installed bake + preview image
-  python3 sisters_viewshed.py --km-per-unit 4 --no-inject --preview p.png  # even wider, preview only
+  python3 sisters_viewshed.py --preview p.png                          # the installed bake + preview image
+  python3 sisters_viewshed.py --km-per-unit 5 --no-inject --preview p.png  # zoomed in, preview only
   python3 sisters_viewshed.py --projection panorama --eye 1002           # perspective, 1000 m above the butte
   Tiles are cached in ./dem_cache.
 

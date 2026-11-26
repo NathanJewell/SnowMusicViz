@@ -48,11 +48,11 @@ def args():
     a.add_argument("--projection", choices=("flat", "panorama"), default="flat",
                    help="flat: parallel (orthographic) rays, so every mountain keeps its true width whatever its "
                         "distance; panorama: a perspective view from the observer")
-    a.add_argument("--km-per-unit", type=float, default=5.0,
+    a.add_argument("--km-per-unit", type=float, default=6.8,
                    help="flat: km across the view per screen-height unit (smaller = wider mountains)")
-    a.add_argument("--center-km", type=float, default=0.35,
+    a.add_argument("--center-km", type=float, default=0.29,
                    help="flat: sideways offset of the screen centre from the observer, km (+ = right)")
-    a.add_argument("--look-down-deg", type=float, default=0.0,
+    a.add_argument("--look-down-deg", type=float, default=1.43,
                    help="flat: tilt the parallel rays down by this much, as if seen from higher up "
                         "(atan(extra height / distance), e.g. 1.43 ≈ 1000 m higher looking at peaks 40 km away)")
     a.add_argument("--deg-per-unit", type=float, default=10.5,
