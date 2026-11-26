@@ -17,6 +17,14 @@ System audio (🔊 System audio button):
   Without the server (double-clicked index.html, or no parec/pw-record) it falls back to the browser's
   share dialog: pick a tab and tick "Share tab audio" (whole-system audio there is Windows/ChromeOS only).
 
+Motion (side panel):
+  The field no longer rotates. Wind comes in gusts that sweep across the screen in the wind
+  direction (Gustiness; the "Wind gusts" route triggers them from the music). Speed, wind,
+  turbulence, size and density wander slowly on their own (Base drift, Drift timescale).
+  Rain and leaves are sparse most of the time with short denser spells (Sporadic rain & leaves).
+  "Density surge" (formerly spawn burst) makes a patch of the field denser instead of firing a burst
+  of new particles; size / lifetime / spread are under "Density surges".
+
 Second window on the laptop: 📱 Remote → "Open control window" (works without the server).
 
 Saving setups:

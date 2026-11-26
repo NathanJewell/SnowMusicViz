@@ -168,7 +168,7 @@
       <div><span>Hats / min</span><b id="stHat">—</b></div>
       <div><span>Tone (centroid)</span><b id="stCent">—</b></div>
       <div><span>Auto-level ref</span><b id="stAgc">—</b></div>
-      <div><span>Bursts live</span><b id="stBurst">—</b></div>
+      <div><span>Surges live</span><b id="stBurst">—</b></div>
       <div><span>Note</span><b id="stNote">—</b></div>
       <div><span>Noisiness</span><b id="stNoise">—</b></div>
       <div><span>Energy rising</span><b id="stBuild">—</b></div>
@@ -225,22 +225,22 @@
    EFFECT ROUTING: every visual effect can be driven by any audio feature
    ============================================================ */
 const SOURCES = [
-  ["none","— off —"], ["beat","Beat (tempo)"], ["kick","Kick"], ["snare","Snare / clap"], ["hat","Hi-hat"],
+  ["none","— off —"], ["beat","Beat (tempo)"], ["kick","Kick"], ["bassHit","Bass hit (kick or bass note)"], ["snare","Snare / clap"], ["hat","Hi-hat"],
   ["bar","Bar downbeat"], ["drop","Drop"], ["bass","Bass level"], ["mid","Mid level"], ["treble","Treble level"], ["loud","Loudness"],
   ["bandA","Custom band A"], ["bandB","Custom band B"], ["tone","Tone brightness"], ["change","Spectral change"],
   ["noise","Noisiness"], ["pitch","Pitch / note"], ["build","Energy rising"],
   ["bassP","Bass punch"], ["midP","Mid punch"], ["trebP","Treble punch"],
 ];
 const CIRCULAR_SOURCES = new Set(["pitch"]);     // wraps around (C → B → C); never auto-scaled
-const EVENT_SOURCES = new Set(["beat","kick","snare","hat","bar","drop"]);
+const EVENT_SOURCES = new Set(["beat","kick","bassHit","snare","hat","bar","drop"]);
 // [target, label, default source, default amount]
 const TARGETS = [
   ["speed",   "Speed surge", "kick",  1.0],
   ["push",    "Shockwave",   "bar",   0.8],
   ["size",    "Size pulse",  "bass",  0.8],
   ["spin",    "Flake spin",  "snare", 1.0],
-  ["swirl",   "Field swirl", "snare", 0.5],
-  ["spawn",   "Spawn burst", "snare", 0.7],
+  ["swirl",   "Wind gusts",  "snare", 0.5],
+  ["spawn",   "Density surge", "snare", 0.7],
   ["density", "Density",     "loud",  0.5],
   ["bright",  "Brightness",  "loud",  0.6],
   ["twinkle", "Twinkle",     "hat",   1.0],
@@ -312,8 +312,11 @@ const SCHEMA = [
     { k:"speed",     label:"Speed",          type:"range", min:0,   max:4,   step:0.01, def:1.0 },
     { k:"wind",      label:"Wind",           type:"range", min:-2,  max:2,   step:0.01, def:0.15 },
     { k:"turb",      label:"Turbulence",     type:"range", min:0,   max:2,   step:0.01, def:0.6 },
-    { k:"spin",      label:"Field spin",     type:"range", min:-1,  max:1,   step:0.01, def:0.05 },
+    { k:"gust",      label:"Gustiness",      type:"range", min:0,   max:2,   step:0.01, def:0.8 },
     { k:"rot",       label:"Rotation", scene:"snow leaves", type:"range", min:0,   max:3,   step:0.01, def:0.6 },
+    { k:"drift",     label:"Base drift (settings wander)", type:"range", min:0, max:1, step:0.01, def:0.5 },
+    { k:"driftPeriod", label:"Drift timescale", type:"range", min:20, max:600, step:5, def:90, fmt:v=>v>=60?(v/60).toFixed(1)+" min":v+" s" },
+    { k:"sporadic",  label:"Sporadic rain & leaves", scene:"leaves rain tree", type:"range", min:0, max:1, step:0.01, def:0.75 },
   ]},
   { group:"Effect routing (audio → visuals)", open:true, routes:true },
   { group:"Audio analysis", open:false, items:[
@@ -332,10 +335,10 @@ const SCHEMA = [
     { k:"bandBPos",  label:"Band B centre",  type:"range", min:0, max:1, step:0.001, def:0.75, fmt:v=>hzLabel(posToHz(v)) },
     { k:"bandBW",    label:"Band B width",   type:"range", min:0.1, max:3, step:0.05, def:1.0, fmt:v=>v.toFixed(2)+" oct" },
   ]},
-  { group:"Bursts (new particles)", open:false, items:[
-    { k:"burstSize", label:"Flakes per burst", type:"range", min:20, max:3000, step:10, def:400 },
-    { k:"burstLife", label:"Burst lifetime", type:"range", min:0.8, max:6,   step:0.1,  def:3, fmt:v=>v+" s" },
-    { k:"burstSpeed",label:"Burst speed",    type:"range", min:0.2, max:3,   step:0.05, def:1 },
+  { group:"Density surges", open:false, items:[
+    { k:"burstSize", label:"Surge size",     type:"range", min:20, max:3000, step:10, def:400 },
+    { k:"burstLife", label:"Surge lifetime", type:"range", min:0.8, max:8,   step:0.1,  def:3.5, fmt:v=>v+" s" },
+    { k:"burstSpeed",label:"Surge spread",   type:"range", min:0.2, max:3,   step:0.05, def:1 },
   ]},
   { group:"Look", open:false, items:[
     { k:"glow",      label:"Glow",           type:"range", min:0,   max:2,   step:0.01, def:0.8 },
@@ -387,43 +390,77 @@ const PRESETS = {
 };
 
 // Music-style presets: a look + an effect routing tuned to how that music is built.
+// Each routing is built in layers, from the most dependable signal outward. Chosen from measurements on
+// 32 real songs + synthetic ground-truth tracks: the beat clock is the most rhythmic source in every
+// beat-driven style and covers every beat; bass hits catch kicks and bass notes down to 86 ms apart and
+// cover 70–96 % of beats (weak in distorted rock and in classical); kick and snare detections are precise
+// but sparse (kicks only mark ~30–45 % of beats), so they make good accents and poor foundations.
+//   base    — the pulse everything moves to: speed ← beat clock, size ← bass hits (snare in rock, loudness /
+//             smooth bass when there is no steady beat). Size and speed act in every scene (flake size,
+//             flame height, leaf size, rain streaks, canopy pulse), so the base pattern reads the same
+//             whichever scene is showing.
+//   accent  — the second rhythmic layer (backbeat, bass notes, downbeats) on shockwave / bursts / spin.
+//   texture — fast detail (hats, rides, cymbal wash) on twinkle, wind and swirl.
+//   arc     — slow, section-level change (builds, drops, loudness, timbre, harmony) on glow, turbulence,
+//             trails, brightness, density, hue and flash.
 function routes(map) { const o = {}; TARGETS.forEach(([t]) => { o["r_" + t] = "none"; o["solo_" + t] = false; });
   for (const t in map) { o["r_" + t] = map[t][0]; o["a_" + t] = map[t][1]; } return o; }
+function layered(L) { return routes({ ...L.arc, ...L.texture, ...L.accent, ...L.base }); }
 const GENRES = {
   "EDM / House": { mode:"ceiling", count:9000, speed:1.0, wind:0.1, turb:0.6, spin:0.05, trails:0.4, glow:0.9, colA:"#bfe6ff", colB:"#ffffff", hueSpread:0.1,
     onsetSens:0.5, agcWin:10, burstSize:500, bandAPos:0.16, bandAW:0.8,
-    ...routes({ speed:["kick",1.6], push:["bar",1.4], size:["bandA",1.1], spawn:["snare",1.0], twinkle:["hat",1.3], swirl:["snare",0.5],
-                density:["loud",0.6], bright:["loud",0.7], flash:["drop",0.8], hue:["drop",0.9], turb:["build",1.6], glow:["build",1.2] }) },
+    ...layered({ base:    { speed:["beat",1.1], size:["bassHit",1.2] },
+                 accent:  { push:["kick",1.0], spawn:["snare",1.0] },
+                 texture: { twinkle:["hat",1.3], swirl:["trebP",0.6] },
+                 arc:     { glow:["build",1.2], turb:["build",1.4], bright:["loud",0.6], density:["loud",0.5], flash:["drop",0.8], hue:["drop",0.9] } }) },
   "Techno": { mode:"vortex", count:14000, speed:1.2, wind:0, turb:0.4, spin:0.25, trails:0.55, glow:0.7, colA:"#d6e4ff", colB:"#9aa8c4", sat:0.4,
     onsetSens:0.55, agcWin:14, burstSize:300, bandBPos:0.80, bandBW:0.8,
-    ...routes({ speed:["kick",1.3], push:["kick",0.6], swirl:["bar",1.4], wind:["hat",1.0], twinkle:["bandB",1.2], glow:["change",1.0],
-                bright:["loud",0.5], turb:["noise",1.0], trails:["build",0.8] }) },
+    ...layered({ base:    { speed:["beat",1.2], size:["bassHit",0.9] },
+                 accent:  { push:["kick",0.9], swirl:["bassP",0.6] },
+                 texture: { twinkle:["hat",1.2], wind:["trebP",0.8] },
+                 arc:     { glow:["change",0.9], turb:["noise",0.9], trails:["build",0.8], bright:["loud",0.5], flash:["drop",0.4] } }) },
   "Drum & Bass": { mode:"ceiling", count:16000, speed:1.6, wind:0.3, turb:0.9, spin:0.1, trails:0.45, glow:0.8, colA:"#a6f0ff", colB:"#7a8bff", hueSpread:0.2,
     onsetSens:0.6, agcWin:8, burstSize:450, bandAPos:0.15, bandAW:1.0,
-    ...routes({ push:["snare",1.4], spawn:["snare",1.1], speed:["kick",1.1], size:["bandA",1.4], twinkle:["hat",1.4], wind:["hat",0.6],
-                density:["loud",0.6], flash:["drop",0.6], hue:["drop",0.8], turb:["build",1.4] }) },
+    ...layered({ base:    { speed:["beat",1.0], size:["bassHit",1.4] },
+                 accent:  { push:["snare",1.3], spawn:["kick",0.8] },
+                 texture: { twinkle:["hat",1.4], wind:["midP",0.5] },
+                 arc:     { turb:["build",1.3], glow:["loud",0.6], density:["loud",0.6], flash:["drop",0.6], hue:["drop",0.8] } }) },
   "Hip-hop / Trap": { mode:"fall", count:7000, speed:0.7, wind:0.15, turb:0.5, spin:0.02, trails:0.35, glow:1.0, colA:"#ffd7a8", colB:"#ff9ad5", hueSpread:0.15,
     onsetSens:0.5, agcWin:12, burstSize:350, bandAPos:0.13, bandAW:0.9,
-    ...routes({ size:["bandA",1.8], push:["kick",1.0], spin:["snare",1.6], spawn:["snare",0.8], speed:["beat",0.6], twinkle:["hat",1.1],
-                bright:["loud",0.6], glow:["bandA",0.8], hue:["drop",0.6] }) },
+    ...layered({ base:    { speed:["beat",0.7], size:["bassHit",1.6] },
+                 accent:  { push:["kick",0.8], spin:["snare",1.4], spawn:["snare",0.7] },
+                 texture: { twinkle:["hat",1.3] },
+                 arc:     { bright:["loud",0.6], glow:["bassP",0.7], hue:["drop",0.6] } }) },
   "Pop": { mode:"ceiling", count:8000, speed:0.9, wind:0.12, turb:0.6, spin:0.05, trails:0.3, glow:1.0, colA:"#ffd1f0", colB:"#c9e6ff", hueSpread:0.35, sat:1.1,
     onsetSens:0.5, agcWin:12, burstSize:400,
-    ...routes({ speed:["beat",0.9], spawn:["snare",0.8], size:["bass",0.7], twinkle:["hat",0.9], palette:["pitch",0.5], bright:["mid",0.6],
-                density:["loud",0.5], flash:["drop",0.4], swirl:["snare",0.4] }) },
+    ...layered({ base:    { speed:["beat",0.9], size:["bassHit",0.9] },
+                 accent:  { spawn:["snare",0.8], push:["kick",0.6] },
+                 texture: { twinkle:["hat",0.9], swirl:["trebP",0.5] },
+                 arc:     { palette:["pitch",0.5], glow:["change",0.7], bright:["mid",0.6], density:["loud",0.5], flash:["drop",0.4] } }) },
   "Rock": { mode:"ceiling", count:10000, speed:1.0, wind:0.2, turb:0.8, spin:0.06, trails:0.3, glow:0.7, colA:"#fff1d6", colB:"#ffb38a", hueSpread:0.1,
     onsetSens:0.45, agcWin:10, burstSize:500,
-    ...routes({ push:["snare",1.3], speed:["kick",1.2], spawn:["snare",0.7], turb:["mid",1.2], twinkle:["noise",1.2], bright:["loud",0.8],
-                density:["loud",0.5], flash:["drop",0.5], glow:["treble",0.6] }) },
+    ...layered({ base:    { speed:["beat",1.0], size:["snare",1.1] },
+                 accent:  { push:["trebP",0.8], spawn:["kick",0.6] },
+                 texture: { twinkle:["hat",1.1], turb:["midP",1.0] },
+                 arc:     { bright:["loud",0.8], glow:["trebP",0.7], density:["loud",0.5], flash:["drop",0.5] } }) },
   "Jazz": { mode:"fall", count:5000, speed:0.45, wind:0.1, turb:0.7, spin:0.02, rot:0.4, trails:0.5, glow:1.1, colA:"#ffcf8a", colB:"#8ab8ff", hueSpread:0.25, bokeh:0.4,
     onsetSens:0.35, agcWin:20, burstSize:150,
-    ...routes({ palette:["pitch",0.8], glow:["tone",1.0], spawn:["change",0.6], swirl:["mid",0.7], twinkle:["hat",0.8], size:["bass",0.6],
-                density:["loud",0.7], bright:["loud",0.7], turb:["noise",0.6] }) },
+    ...layered({ base:    { size:["bassHit",0.8], speed:["trebP",0.5] },
+                 accent:  { spawn:["snare",0.5] },
+                 texture: { twinkle:["hat",1.0], swirl:["change",0.6] },
+                 arc:     { palette:["pitch",0.8], glow:["tone",1.0], density:["loud",0.7], bright:["loud",0.7], turb:["noise",0.5] } }) },
   "Ambient / Chill": { mode:"fall", count:4000, speed:0.25, wind:0.08, turb:0.4, spin:0.01, rot:0.2, trails:0.8, glow:1.4, colA:"#b9f2ff", colB:"#d9c9ff", hueCycle:0.05, hueSpread:0.3, bokeh:0.5, dof:0.7,
     onsetSens:0.3, agcWin:25, burstSize:120,
-    ...routes({ density:["loud",0.9], bright:["loud",0.8], palette:["tone",0.6], size:["bass",0.5], glow:["change",0.8], spawn:["build",0.5], trails:["build",0.6] }) },
+    ...layered({ base:    { size:["bass",0.5], bright:["loud",0.8], density:["loud",0.9] },
+                 accent:  { glow:["change",0.8], spawn:["build",0.5] },
+                 texture: { twinkle:["trebP",0.6] },
+                 arc:     { palette:["tone",0.6], trails:["build",0.6] } }) },
   "Classical": { mode:"fall", count:6000, speed:0.4, wind:0.05, turb:0.5, spin:0.01, rot:0.3, trails:0.6, glow:1.2, colA:"#fff6e0", colB:"#cfe0ff", hueSpread:0.15, bokeh:0.3,
     onsetSens:0.3, agcWin:25, burstSize:200,
-    ...routes({ density:["loud",1.0], bright:["loud",0.9], palette:["pitch",0.6], glow:["tone",0.8], spawn:["build",0.6], swirl:["change",0.5], size:["bass",0.4] }) },
+    ...layered({ base:    { bright:["loud",0.9], density:["loud",1.0], size:["bass",0.5] },
+                 accent:  { spawn:["change",0.5], swirl:["change",0.5] },
+                 texture: { twinkle:["trebP",0.5] },
+                 arc:     { palette:["pitch",0.6], glow:["tone",0.8] } }) },
 };
 
 const STORE = "ceilingSnow.v3";
@@ -671,7 +708,7 @@ function buildUI() {
     b.onclick = () => applyPreset(name); pb.appendChild(b);
   });
   const lamps = $("lamps");
-  [["beat","Beat"],["kick","Kick"],["snare","Snare"],["hat","Hat"],["bar","Bar"],["drop","Drop"]].forEach(([k, t]) => {
+  [["beat","Beat"],["kick","Kick"],["bassHit","Bass"],["snare","Snare"],["hat","Hat"],["bar","Bar"],["drop","Drop"]].forEach(([k, t]) => {
     const el = document.createElement("div"); el.className = "lamp"; el.id = "lamp_" + k; el.textContent = t; lamps.appendChild(el);
   });
   $("btnRandom").onclick = randomize;
@@ -697,17 +734,17 @@ function onChange(k) {
   if (k === "res" || k === "*") resize();
 }
 // ---------- scenes ----------
-const FIRE_LABELS = { speed:"Rise speed", push:"Flare", size:"Flame height", spin:"Flicker", swirl:"Sway", spawn:"Spark burst",
+const FIRE_LABELS = { speed:"Rise speed", push:"Flare", size:"Flame height", spin:"Flicker", swirl:"Sway", spawn:"Ember surge",
   density:"Embers / width", bright:"Brightness", twinkle:"Ember twinkle", hue:"Hue shift", wind:"Lean (wind)", flash:"Flash",
   turb:"Turbulence", glow:"Glow", trails:"Trails", palette:"Palette turn" };
 // what each routed effect does in each scene (rows keep the snow label where nothing is listed)
 const SCENE_LABELS = {
-  leaves: { speed:"Fall speed surge", size:"Leaf size pulse", spin:"Leaf spin", spawn:"Leaf gust burst", density:"Leaf density",
+  leaves: { speed:"Fall speed surge", size:"Leaf size pulse", spin:"Leaf spin", spawn:"Leaf gust (denser)", density:"Leaf density",
             twinkle:"Glint", turb:"Flutter", wind:"Wind gust" },
-  rain:   { speed:"Downpour surge", size:"Streak length pulse", spawn:"Splash burst", density:"Rain density", twinkle:"Shimmer",
+  rain:   { speed:"Downpour surge", size:"Streak length pulse", spawn:"Shower (denser)", density:"Rain density", twinkle:"Shimmer",
             wind:"Wind gust (slant)", turb:"Turbulence" },
   tree:   { speed:"Fall speed (all weather)", push:"Gust shockwave", size:"Canopy & weather pulse", spin:"Leaf & flake spin",
-            swirl:"Tree sway & gusts", spawn:"Weather burst", density:"Weather density", bright:"Sunlight", twinkle:"Snow sparkle",
+            swirl:"Tree sway & gusts", spawn:"Weather surge (denser)", density:"Weather density", bright:"Sunlight", twinkle:"Snow sparkle",
             hue:"Hue shift (weather)", wind:"Wind gust", flash:"Lightning flash", turb:"Turbulence", glow:"Sun & weather glow",
             trails:"Trails / ghosting", palette:"Palette turn (weather)" },
 };
@@ -748,7 +785,7 @@ function tlUI(st) {
   $("tlSeason").textContent = seasonName(p);
   $("tlPlay").textContent = st.playing ? "⏸" : "▶";
 }
-function setScene(sc) { S.scene = sc; burstLiveUntil = 0; burstData.fill(0); gl.bindBuffer(gl.ARRAY_BUFFER, burstBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, burstData);
+function setScene(sc) { S.scene = sc; SURGE.list.length = 0;
   syncUI(); save(); toast((SCENE_INFO[sc] || SCENE_INFO.snow).toast); }
 function syncScene() {
   const sc = SCENE_INFO[S.scene] ? S.scene : "snow", fire = sc === "fire";
@@ -886,7 +923,7 @@ function randomize() {
     spin:r(-0.3,0.3), rot:r(0.2,1.5), glow:r(0.4,1.4), trails:r(0,0.75), dof:r(0,0.7),
     colA:hsl(h, r(0.5,1), r(0.6,0.8)), colB:hsl((h+r(0.1,0.5))%1, r(0.3,1), r(0.65,0.9)),
     hueCycle:Math.random()<0.5?0:r(0,0.3), hueSpread:r(0,0.5) });
-  const evs = ["beat","kick","snare","hat","bar"], conts = ["bass","mid","treble","loud"];
+  const evs = ["beat","kick","bassHit","snare","hat","bar"], conts = ["bass","mid","treble","loud"];
   TARGETS.forEach(([t]) => {
     if (t === "density" || t === "bright") { S["r_"+t] = pick(conts); S["a_"+t] = r(0.3,0.8); }
     else if (t === "hue" || t === "flash") { S["r_"+t] = pick(["drop","bar","none"]); S["a_"+t] = r(0.2,0.7); }
@@ -904,7 +941,7 @@ function syncSolo() {
 // pseudo-random routing: impulse effects get hit sources, level effects get levels; a few left off for clarity
 function shuffleRoutes(announce) {
   const pick = a => a[Math.floor(Math.random() * a.length)], r = (a, b) => a + Math.random() * (b - a);
-  const hits = ["kick","snare","hat","beat","bar","bassP","midP","trebP"], levels = ["bass","mid","treble","loud","bandA","bandB","tone","change","noise","build"];
+  const hits = ["kick","bassHit","snare","hat","beat","bar","bassP","midP","trebP"], levels = ["bass","mid","treble","loud","bandA","bandB","tone","change","noise","build"];
   const bag = hits.slice().sort(() => Math.random() - 0.5);
   const kinds = { speed:"hit", push:"hit", size:"any", spin:"hit", swirl:"any", spawn:"hit", density:"level", bright:"level", twinkle:"hit", hue:"slow", wind:"any", flash:"slow",
     turb:"level", glow:"level", trails:"level", palette:"pal" };
@@ -936,7 +973,7 @@ const canvas = $("gl");
 const gl = canvas.getContext("webgl2", { antialias:false, alpha:false, premultipliedAlpha:false, powerPreference:"high-performance" });
 if (!gl) { $("err").style.display = "flex"; $("err").textContent = "WebGL2 isn't available in this browser. Try a current Chrome, Edge or Firefox."; throw new Error("no webgl2"); }
 
-const MAX_PARTICLES = 60000, BURST_MAX = 16000;
+const MAX_PARTICLES = 60000, SURGE_MAX = 8, GUST_MAX = 6;
 const MAX_POINT = Math.min(gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1], 512);
 
 const GLSL_COMMON = `
@@ -969,24 +1006,95 @@ vec3 hueRotate(vec3 c, float h) {
 // Main field: stateless, every flake's position is a function of its seeds and accumulated phases
 const VS_PARTICLE = `#version 300 es
 precision highp float;
-layout(location=0) in vec4 aSeed;
-layout(location=1) in vec4 aSeed2;
+layout(location=0) in vec4 aSeedIn;
+layout(location=1) in vec4 aSeed2In;
 uniform float uPhase, uWindPhase, uTime, uAspect, uResY, uMaxPoint;
 uniform int uMode;
-uniform float uSize, uSizeVar, uTurb, uSpinAngle, uRotPhase, uDof;
+uniform float uSize, uSizeVar, uTurb, uRotPhase, uDof;
 uniform float uPulse, uBrightMul, uPush, uTwinkle, uDensity, uLean, uFireW;
+uniform vec2 uDepthWin;      // seasons tree: draw only particles with depth in [x, y] (far ones behind the tree, near ones in front); y <= 0 = all
 uniform float uFieldR;     // >0: wall-mode field is a square of this half-size (covers the screen at any rotation)
+// density surges: an extra set of particles from the same field (uExtra = 1), visible only inside soft
+// patches. Each patch is placed in field space at the moment it was triggered (phase now − uPhaseK·dPhase),
+// so it travels, shears and spreads exactly like the rest of the field.
+uniform float uExtra, uExtraW, uPhaseK, uPatchy;
+uniform int uSurgeN;
+uniform vec4 uSurgeA[${SURGE_MAX}];   // centre x, centre y, strength, radius
+uniform vec4 uSurgeB[${SURGE_MAX}];   // base phase since the trigger, wind phase since the trigger
+// wind gusts: fronts that sweep across the field in the wind direction. A particle is pushed as the
+// front reaches it (rise, then ease off), so the gust visibly travels; leaves get lifted on the way.
+uniform int uGustN;
+uniform vec4 uGustA[${GUST_MAX}];     // time since the gust began, direction (±1), front speed (field half-widths/s), rise time
+uniform vec4 uGustB[${GUST_MAX}];     // total push (wind-phase units), lift
 ${GLSL_COMMON}
+vec4 aSeed, aSeed2;
+// how much the wind carries each kind: heavy rain barely, leaves most (light flakes in between)
+float windK() { return mix(1.0, 0.45, uRain) * mix(1.0, 1.35, uLeaf) * (0.8 + 0.4 * aSeed2.z); }
+// where a particle sits in field space (before sway, swing and spin) at the given phases
+vec2 fieldAt(float ph, float wph) {
+  float spd = 0.75 + 0.5 * aSeed2.y;
+  if (uMode == 3) {
+    float life = fract(aSeed.y + ph * 0.085 * (0.6 + 0.8 * aSeed2.y));
+    return vec2((aSeed.x * 2.0 - 1.0) * uFireW * (1.0 - 0.3 * life), -0.5 + life * (1.25 + 0.7 * aSeed.z));
+  }
+  if (uMode == 1) {
+    float sc = mix(0.3, 1.0, aSeed.z);
+    float w = uFieldR > 0.0 ? uFieldR : uAspect + 0.25, hh = uFieldR > 0.0 ? uFieldR : 1.2;
+    float y = hh - fract(aSeed.y + ph * 0.12 * spd * sc * 1.2 / hh) * 2.0 * hh;
+    float x = aSeed.x * 2.0 * w - w + wph * 0.12 * spd * sc * windK();
+    return vec2(mod(x + w, 2.0 * w) - w, y);
+  }
+  float dist = mix(3.2, 0.06, fract(aSeed.z + ph * 0.05 * spd));
+  vec2 xy = (aSeed.xy * 2.0 - 1.0) * 2.2 + vec2(wph * 0.08 * spd * windK(), 0.0);
+  xy = mod(xy + 2.2, 4.4) - 2.2;
+  if (uMode == 2) xy *= 0.55 + 0.45 * smoothstep(0.0, 1.5, length(xy));
+  return xy * 0.55 / dist;
+}
+float surgeMask() {
+  float m = 0.0;
+  for (int i = 0; i < ${SURGE_MAX}; i++) {
+    if (i >= uSurgeN) break;
+    vec4 a = uSurgeA[i], b = uSurgeB[i];
+    vec2 d = fieldAt(uPhase - uPhaseK * b.x, uWindPhase - b.y) - a.xy;
+    m += a.z * exp(-dot(d, d) / (a.w * a.w));
+  }
+  return m;
+}
+vec3 gustAt(float u, float v) {   // u, v: position across / up the field, −1..1 → (push so far, lift, push velocity)
+  vec3 g = vec3(0.0);
+  for (int i = 0; i < ${GUST_MAX}; i++) {
+    if (i >= uGustN) break;
+    vec4 a = uGustA[i], b = uGustB[i];
+    float tau = a.x - (a.y * u + 1.2 + 0.22 * sin(v * 2.3 + a.w * 7.0) + 0.1 * sin(v * 5.1 + a.w * 3.0)) / a.z;   // a ragged, curved front
+    if (tau > 0.0) { float r = tau / a.w, e = exp(-r); g += vec3(b.x * (1.0 - (1.0 + r) * e), b.y * r * e, b.x * r * e / a.w); }
+  }
+  return g;
+}
+float hash13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float vnoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
 void main() {
+  aSeed = aSeedIn; aSeed2 = aSeed2In;
+  float surge = 1.0;
+  if (uExtra > 0.5) {
+    aSeed = fract(aSeedIn + vec4(0.381, 0.617, 0.273, 0.519));          // a different set of particles, same rules
+    aSeed2 = fract(aSeed2In.yzwx + vec4(0.137, 0.733, 0.457, 0.291));
+    surge = min(1.0, surgeMask()) * uExtraW;
+    if (surge < 0.004) { gl_Position = vec4(3.0, 3.0, 0.0, 1.0); gl_PointSize = 0.0; vColor = vec4(0.0); vPx = 1.0; vRot = 0.0; vStyle = vec3(0.0); vBlur = 0.0; vFlip = 1.0; return; }
+  }
   float t = uTime;
   float heat = -1.0;
+  vec3 gst = vec3(0.0);
   vec2 ndc; float px; float alpha; float blur;
   float sizeR = 1.0 - uSizeVar + uSizeVar * (0.35 + 1.3 * aSeed2.x * aSeed2.x);
   float spd = 0.75 + 0.5 * aSeed2.y;
   vec2 sway = vec2(
     sin(t * (0.5 + aSeed2.y) + aSeed2.w * 6.283) + 0.5 * sin(t * 1.7 * (0.6 + aSeed.w) + aSeed.x * 9.0),
     cos(t * (0.4 + aSeed.w * 0.8) + aSeed2.z * 6.283)
-  ) * uTurb;
+  ) * uTurb * mix(1.0, 0.12, uRain);
 
   if (uMode == 3) {
     // yule log embers: rise from the logs, drift and cool as they go
@@ -1005,8 +1113,13 @@ void main() {
     float sc = mix(0.3, 1.0, depth);
     float w = uFieldR > 0.0 ? uFieldR : uAspect + 0.25, hh = uFieldR > 0.0 ? uFieldR : 1.2;
     float y = hh - fract(aSeed.y + uPhase * 0.12 * spd * sc * 1.2 / hh) * 2.0 * hh;
-    float x = aSeed.x * 2.0 * w - w + uWindPhase * 0.12 * spd * sc;
+    float x = aSeed.x * 2.0 * w - w + uWindPhase * 0.12 * spd * sc * windK();
     x = mod(x + w, 2.0 * w) - w;
+    if (uGustN > 0) {
+      gst = gustAt(x / w, y / hh) * windK();
+      x = mod(x + gst.x * 0.12 * spd * sc + w, 2.0 * w) - w;
+      y += gst.y * sc * 0.3 * mix(0.4, 1.4, uLeaf) * mix(1.0, 0.1, uRain);
+    }
     x += sway.x * 0.06 * sc; y += sway.y * 0.02 * sc;
     if (uLeaf > 0.5) {
       // falling-leaf pendulum: swing side to side, lifting a little at each end of the swing
@@ -1015,27 +1128,26 @@ void main() {
       y += (1.0 - abs(cos(sp))) * 0.035 * sc * uLeafSwing;
     }
     vec2 p = vec2(x, y);
-    float ca = cos(uSpinAngle), sa = sin(uSpinAngle);
-    p = mat2(ca, sa, -sa, ca) * p;
     p *= 1.0 + uPush * 0.12 * sc;
     ndc = vec2(p.x / uAspect, p.y);
     px = uSize * uResY * 0.022 * sc * sizeR;
     alpha = mix(0.3, 1.0, depth);
+    if (uDepthWin.y > 0.0) alpha *= step(uDepthWin.x, depth) * step(depth, uDepthWin.y);
     blur = uDof * abs(depth - 0.45) * 1.6;
   } else {
     float zf = fract(aSeed.z + uPhase * 0.05 * spd);
     float dist = mix(3.2, 0.06, zf);
     vec2 xy = (aSeed.xy * 2.0 - 1.0) * 2.2;
-    xy += vec2(uWindPhase * 0.08 * spd, 0.0);
+    xy += vec2(uWindPhase * 0.08 * spd * windK(), 0.0);
     xy = mod(xy + 2.2, 4.4) - 2.2;
+    if (uGustN > 0) { gst = gustAt(xy.x / 2.2, xy.y / 2.2) * windK(); xy.x = mod(xy.x + gst.x * 0.08 * spd + 2.2, 4.4) - 2.2; }
     xy += sway * 0.12;
-    float ang = uSpinAngle;
+    float ang = 0.0;
     if (uMode == 2) {
       ang += (3.2 - dist) * 0.9;
       xy *= 0.55 + 0.45 * smoothstep(0.0, 1.5, length(xy));
     }
-    float ca = cos(ang), sa = sin(ang);
-    xy = mat2(ca, sa, -sa, ca) * xy;
+    if (uMode == 2) { float ca = cos(ang), sa = sin(ang); xy = mat2(ca, sa, -sa, ca) * xy; }
     vec2 proj = xy * 0.55 / dist;
     proj *= 1.0 + uPush * 0.3;
     ndc = vec2(proj.x / uAspect, proj.y);
@@ -1048,9 +1160,20 @@ void main() {
   alpha *= mix(1.0, 0.6, uRain);
   alpha *= smoothstep(uMaxPoint * 1.6, uMaxPoint * 0.9, px);
   px = clamp(px, 1.5, uMaxPoint);
-  // density: a stable random subset of flakes fades in/out
-  float pick = fract(aSeed.x * 13.71 + aSeed2.w * 7.31 + aSeed.y * 3.17);
-  alpha *= smoothstep(uDensity + 0.04, uDensity - 0.04, pick);
+  // density: a stable random subset of flakes fades in/out. With uPatchy the density also varies across
+  // the field in soft banks that drift along with the flow (sparse most places, a few denser stretches)
+  if (uExtra > 0.5) alpha *= surge;
+  else {
+    float dens = uDensity;
+    if (uPatchy > 0.0) {
+      vec2 q = fieldAt(uPhase, uWindPhase);
+      if (uMode == 1) q += vec2(-uWindPhase * 0.078, uPhase * 0.187);   // follow the average fall
+      float nz = vnoise(vec3(q * 1.3, uTime * 0.03)) * 0.65 + vnoise(vec3(q * 3.1 + 7.0, uTime * 0.05)) * 0.35;
+      dens *= mix(1.0, 0.12 + 1.9 * smoothstep(0.42, 0.78, nz), uPatchy);
+    }
+    float pick = fract(aSeed.x * 13.71 + aSeed2.w * 7.31 + aSeed.y * 3.17);
+    alpha *= smoothstep(dens + 0.04, dens - 0.04, pick);
+  }
 
   float twinkle = 1.0 + uTwinkle * (0.5 + 0.5 * sin(t * 14.0 + aSeed2.w * 80.0)) * step(0.4, aSeed.w);
   vec3 col = heat >= 0.0 ? mix(uColA, uColB, heat) : mix(uColA, uColB, aSeed2.z);
@@ -1064,65 +1187,9 @@ void main() {
   if (uLeaf > 0.5) vRot += 0.55 * uLeafSwing * cos(t * (0.7 + 0.6 * aSeed2.y) + aSeed2.w * 6.2831);
   vFlip = leafFlip(t, aSeed.w, aSeed2.x);
   // rain streaks: slanted by the wind when falling, pointing out from the centre when coming toward you
-  if (uRain > 0.5) vRot = uMode == 1 ? -uLean * 0.35 : atan(ndc.x * uAspect, ndc.y);
+  if (uRain > 0.5) vRot = uMode == 1 ? -uLean * 0.35 - clamp(gst.z * 0.25, -0.5, 0.5) : atan(ndc.x * uAspect, ndc.y);
   vStyle = vec3(aSeed2.x * 0.37 + aSeed.w * 0.63, fract(aSeed2.w * 7.13), fract(aSeed2.z * 3.71));
   vBlur = blur; vPx = px;
-  gl_PointSize = px;
-  gl_Position = vec4(ndc, 0.0, 1.0);
-}`;
-
-// Burst emitter: newly spawned flakes, explicit spawn time / origin / velocity
-const VS_BURST = `#version 300 es
-precision highp float;
-layout(location=0) in vec4 aA;   // spawnTime, originX, originY, life
-layout(location=1) in vec4 aB;   // velX, velY, velZ, seed
-uniform float uTime, uAspect, uResY, uMaxPoint, uSize, uBurstSpeed, uRotPhase, uSpinAngle;
-uniform float uPulse, uBrightMul, uTwinkle;
-uniform int uMode;
-${GLSL_COMMON}
-void main() {
-  float age = uTime - aA.x, life = aA.w;
-  if (life <= 0.0 || age < 0.0 || age > life) { gl_Position = vec4(3.0, 3.0, 0.0, 1.0); gl_PointSize = 0.0; vColor = vec4(0.0); vPx = 1.0; vRot = 0.0; vStyle = vec3(0.0); vBlur = 0.0; vFlip = 1.0; return; }
-  float k = age / life, sp = uBurstSpeed;
-  float alpha = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.55, 1.0, k));
-  vec2 ndc; float px;
-  if (uMode == 3) {
-    // sparks: shoot up out of the fire, slow down, keep drifting up on the hot air
-    float drag = (1.0 - exp(-age * 1.6)) / 1.6;
-    vec2 p = aA.yz + vec2(aB.x * 0.55, aB.y) * sp * drag + vec2(0.0, 0.06 * age);
-    ndc = vec2(p.x / uAspect, p.y);
-    px = uSize * uResY * 0.0095 * (0.6 + 0.8 * aB.w);
-  } else if (uMode == 1) {
-    float drag = (1.0 - exp(-age * 2.0)) / 2.0;
-    vec2 p = aA.yz + aB.xy * sp * 0.9 * drag + vec2(0.0, -0.06 * age * age);
-    float ca = cos(uSpinAngle), sa = sin(uSpinAngle);
-    p = mat2(ca, sa, -sa, ca) * p;
-    ndc = vec2(p.x / uAspect, p.y);
-    px = uSize * uResY * 0.02 * (0.6 + 0.7 * aB.w);
-  } else {
-    float dist = max(3.0 - aB.z * sp * age, 0.04);
-    vec2 xy = aA.yz + aB.xy * sp * age * 0.9;
-    float ang = uSpinAngle + (uMode == 2 ? (3.0 - dist) * 0.9 : 0.0);
-    float ca = cos(ang), sa = sin(ang);
-    xy = mat2(ca, sa, -sa, ca) * xy;
-    vec2 proj = xy * 0.55 / dist;
-    ndc = vec2(proj.x / uAspect, proj.y);
-    px = uSize * uResY * 0.0085 * (0.6 + 0.8 * aB.w) / dist;
-    alpha *= smoothstep(0.04, 0.3, dist);
-  }
-  px *= uPulse * mix(1.0, 2.2, uLeaf);
-  alpha *= smoothstep(uMaxPoint * 1.6, uMaxPoint * 0.9, px);
-  px = clamp(px, 1.5, uMaxPoint);
-  vec3 col0 = uMode == 3 ? mix(uColA, uColB, k) : mix(uColA, uColB, fract(aB.w * 5.7));
-  if (uLeaf > 0.5) col0 = leafColor(fract(aB.w * 5.7));
-  vec3 col = hueRotate(col0, uHue + (aB.w - 0.5) * uHueSpread);
-  float tw = 1.0 + uTwinkle * (0.5 + 0.5 * sin(uTime * 14.0 + aB.w * 90.0));
-  vColor = vec4(col, alpha * uBrightMul * tw * (uMode == 3 ? 1.8 : (uLeaf > 0.5 ? 1.0 : 1.15)));
-  vRot = aB.w * 6.2831 + uRotPhase * (aB.w - 0.5) * 2.0;
-  vFlip = leafFlip(uTime * 1.6, fract(aB.w * 3.1), fract(aB.w * 9.3));   // gusts tumble faster
-  if (uRain > 0.5) vRot = atan(aB.x, aB.y);
-  vStyle = vec3(fract(aB.w * 3.1), fract(aB.w * 7.7), fract(aB.w * 5.3));
-  vBlur = 0.0; vPx = px;
   gl_PointSize = px;
   gl_Position = vec4(ndc, 0.0, 1.0);
 }`;
@@ -1738,7 +1805,6 @@ function program(vs, fs) {
   return { p, u };
 }
 const progP = program(VS_PARTICLE, FS_PARTICLE);
-const progB = program(VS_BURST, FS_PARTICLE);
 const progFire = program(`#version 300 es
 const vec2 P[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
 out vec2 vUv;
@@ -1758,15 +1824,6 @@ const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
   gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
 }
-// burst ring buffer
-const burstVao = gl.createVertexArray(); gl.bindVertexArray(burstVao);
-const burstData = new Float32Array(BURST_MAX * 8);
-const burstBuf = gl.createBuffer();
-gl.bindBuffer(gl.ARRAY_BUFFER, burstBuf); gl.bufferData(gl.ARRAY_BUFFER, burstData, gl.DYNAMIC_DRAW);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
-gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
-gl.bindVertexArray(null);
-let burstHead = 0, burstLiveUntil = 0;
 const quadVao = gl.createVertexArray();
 
 /* ---------- Seasons tree: a floating, abstract ponderosa pine whose shape keeps changing ----------
@@ -2107,43 +2164,55 @@ function seasonStep(dt) {
 const T0 = performance.now() / 1000;
 const clock = () => performance.now() / 1000 - T0;
 
-function spawnBurst(n) {
+// Density surges: each spawn event marks a soft patch of the field where extra particles fade in.
+// The patch is fixed in field space at trigger time, so it moves with the field (no separate emitter).
+const SURGE = { list: [], n: 0, A: new Float32Array(SURGE_MAX * 4), B: new Float32Array(SURGE_MAX * 4), wind: 0 };
+function spawnSurge(n) {
   n = Math.min(Math.round(n), 3000);
   if (n < 1) return 0;
-  const now = clock(), fall = (S.scene === "tree" ? "fall" : S.scene === "leaves" ? S.leafMode : S.scene === "rain" ? S.rainMode : S.mode) === "fall", asp = canvas.width / canvas.height, fire = S.scene === "fire";
-  if (fire) n = Math.min(n, 600);                            // sparks: fewer, brighter
-  // one origin per burst
-  const ox = fire ? (Math.random() * 2 - 1) * S.fireWidth * 0.7 : fall ? (Math.random() * 1.4 - 0.7) * asp : (Math.random() - 0.5) * 0.6;
-  const oy = fire ? -0.48 : fall ? 0.1 + Math.random() * 0.7 : (Math.random() - 0.5) * 0.6;
-  const start = burstHead;
-  for (let i = 0; i < n; i++) {
-    const o = burstHead * 8;
-    const a = fire ? Math.PI / 2 + (Math.random() - 0.5) * 1.3 : Math.random() * Math.PI * 2;
-    const r = fire ? 0.35 + 0.9 * Math.random() : 0.25 + 0.75 * Math.sqrt(Math.random());
-    burstData[o]     = now + Math.random() * 0.04;
-    burstData[o + 1] = ox + (Math.random() - 0.5) * 0.05;
-    burstData[o + 2] = oy + (Math.random() - 0.5) * 0.05;
-    burstData[o + 3] = S.burstLife * (0.7 + 0.6 * Math.random());
-    burstData[o + 4] = Math.cos(a) * r;
-    burstData[o + 5] = Math.sin(a) * r;
-    burstData[o + 6] = 0.6 + 0.8 * Math.random();
-    burstData[o + 7] = Math.random();
-    burstHead = (burstHead + 1) % BURST_MAX;
-  }
-  gl.bindBuffer(gl.ARRAY_BUFFER, burstBuf);
-  if (start + n <= BURST_MAX) gl.bufferSubData(gl.ARRAY_BUFFER, start * 32, burstData, start * 8, n * 8);
-  else {
-    const first = BURST_MAX - start;
-    gl.bufferSubData(gl.ARRAY_BUFFER, start * 32, burstData, start * 8, first * 8);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, burstData, 0, (n - first) * 8);
-  }
-  burstLiveUntil = Math.max(burstLiveUntil, now + S.burstLife * 1.35);
+  const sc = S.scene, fire = sc === "fire", asp = canvas.width / canvas.height;
+  const fall = (sc === "tree" ? "fall" : sc === "leaves" ? S.leafMode : sc === "rain" ? S.rainMode : S.mode) === "fall";
+  const k = Math.min(2.2, Math.max(0.5, Math.sqrt(n / 400)));
+  const s = {
+    cx: fire ? (Math.random() * 2 - 1) * S.fireWidth * 0.6 : fall ? (Math.random() * 1.4 - 0.7) * asp : (Math.random() - 0.5) * 0.5,
+    cy: fire ? -0.42 + Math.random() * 0.08 : fall ? -0.1 + Math.random() * 0.9 : (Math.random() - 0.5) * 0.5,
+    r0: (fire ? 0.1 : fall ? 0.2 : 0.11) * k, peak: Math.min(1.6, 0.45 + 0.45 * k),
+    t0: clock(), life: S.burstLife * (0.8 + 0.4 * Math.random()), ph0: V.phase, w0: SURGE.wind,
+  };
+  if (SURGE.list.length >= SURGE_MAX) SURGE.list.shift();
+  SURGE.list.push(s);
   return n;
 }
-function countLiveBursts() {
-  const now = clock(); let c = 0;
-  for (let i = 0; i < BURST_MAX; i++) { const o = i * 8, age = now - burstData[o]; if (burstData[o + 3] > 0 && age >= 0 && age <= burstData[o + 3]) c++; }
-  return c;
+// envelope: density eases in, then thins out over the lifetime while the patch spreads
+function updateSurges(now) {
+  SURGE.list = SURGE.list.filter(s => now - s.t0 < s.life);
+  let i = 0;
+  for (const s of SURGE.list) {
+    const age = now - s.t0, env = sstep(0, 0.35, age) * Math.pow(1 - age / s.life, 1.6);
+    SURGE.A.set([s.cx, s.cy, s.peak * env, s.r0 * (1 + 0.3 * S.burstSpeed * age)], i * 4);
+    SURGE.B.set([V.phase - s.ph0, SURGE.wind - s.w0, 0, 0], i * 4);
+    i++;
+  }
+  SURGE.n = i;
+}
+function surgeUniforms(u, phaseK) {
+  gl.uniform1i(u.uSurgeN, SURGE.n); gl.uniform1f(u.uPhaseK, phaseK); gl.uniform1f(u.uExtra, 0);
+  if (u["uSurgeA[0]"]) { gl.uniform4fv(u["uSurgeA[0]"], SURGE.A); gl.uniform4fv(u["uSurgeB[0]"], SURGE.B); }
+}
+// the surge pass: the same field again with offset seeds, shown only inside the patches
+function drawSurge(u, base, w) {
+  if (!SURGE.n || w <= 0.01) return;
+  gl.uniform1f(u.uExtra, 1); gl.uniform1f(u.uExtraW, Math.min(1, w));
+  gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, Math.max(1500, base * 1.5) | 0));
+  gl.uniform1f(u.uExtra, 0);
+}
+function countLiveBursts() { return SURGE.n; }
+const GUSTU = { A: new Float32Array(GUST_MAX * 4), B: new Float32Array(GUST_MAX * 4) };
+function gustUniforms(u) {
+  const g = V.gusts || [];
+  g.forEach((x, i) => { GUSTU.A.set([x.e, x.dir, x.c, x.T], i * 4); GUSTU.B.set([x.D, x.lift, 0, 0], i * 4); });
+  gl.uniform1i(u.uGustN, g.length);
+  if (u["uGustA[0]"]) { gl.uniform4fv(u["uGustA[0]"], GUSTU.A); gl.uniform4fv(u["uGustB[0]"], GUSTU.B); }
 }
 
 const hasFloat = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float");
@@ -2182,20 +2251,25 @@ const srgb2lin = c => c.map(v => Math.pow(v, 2.2));
 /* ============================================================
    AUDIO ENGINE
    FFT (AnalyserNode, 2048 pt) → per-band levels with slow auto-level,
-   per-band onset detectors (kick / snare / hat), tempo + bar tracker,
-   drop detection and running statistics.
+   per-band onset detectors (kick / bass hit / snare / hat), tempo + bar
+   tracker, drop detection and running statistics.
+
+   Timing ("TTL"): hit envelopes and the low-end levels release at least at
+   their base rate, and faster when hits come quickly, so closely spaced hits
+   (16th-note basslines, DnB kicks, hat rolls) stay separate pulses instead of
+   blurring into a constant level. See decayEnvelopes() / lowRelease().
    ============================================================ */
 const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
-const DECAY = { beat:6, kick:8, snare:7, hat:16, bar:3, drop:1.1 };     // envelope decay (1/s)
+const DECAY = { beat:6, kick:8, bassHit:9, snare:7, hat:16, bar:3, drop:1.1 };   // base envelope decay (1/s)
 function newEngine() {
   return {
-    live:false, t:0, sr:48000, fft:2048, prev:null,
+    live:false, t:0, sr:48000, fft:2048,
     lv:{ bass:0, mid:0, treble:0, loud:0, bandA:0, bandB:0, tone:0, change:0, noise:0, pitch:0, build:0, bassP:0, midP:0, trebP:0 }, agc:{},
-    pf:{}, riseHist:[], riseMax:3,
-    chroma:new Float32Array(12), note:-1, chMax:0.5, loudHist:[], centHist:[], lastHistT:-1,
-    env:{ beat:0, kick:0, snare:0, hat:0, bar:0, drop:0 }, str:{ beat:0, kick:0, snare:0, hat:0, bar:0, drop:0 },
-    count:{ beat:0, kick:0, snare:0, hat:0, bar:0, drop:0 }, times:{ beat:[], kick:[], snare:[], hat:[], bar:[], drop:[] },
-    det:{ kick:mkDet(0.11), snare:mkDet(0.1), hat:mkDet(0.06) },
+    pf:{}, riseMax:3,
+    chroma:new Float32Array(12), note:-1, chMax:0.5, loudHist:[], lastHistT:-1,
+    env:{ beat:0, kick:0, bassHit:0, snare:0, hat:0, bar:0, drop:0 }, ioi:{},
+    count:{ beat:0, kick:0, bassHit:0, snare:0, hat:0, bar:0, drop:0 }, times:{ beat:[], kick:[], bassHit:[], snare:[], hat:[], bar:[], drop:[] },
+    det:{ kick:mkDet(0.11), bassHit:mkDet(0.07), snare:mkDet(0.1), hat:mkDet(0.06) },
     bt:{ env:[], ts:[], period:0, conf:0, next:0, lastEst:0, oMax:1, miss:0, stable:0, oh:[] },
     gridFit:0.5, beatIdx:0, barAcc:[0,0,0,0], downIdx:0, lastBeat:-9, lastKickGap:0,
     loudS:-90, loudL:-90, lastDrop:-99, section:"—", centroid:0, raw:{},
@@ -2214,10 +2288,10 @@ function bandDb(d, lo, hi) {
 // ("Auto-level memory"), glided over ~1.5 s. A song's quiet parts stay quiet relative to
 // its loud parts, but if the whole volume changes, the visuals are back to full strength
 // within the memory window. Onset/beat detection works on dB *changes*, so it ignores volume.
-function level(key, db, dt, now) {
+function level(key, db, dt, now, rel) {
   let a = E.agc[key];
   if (!a) a = E.agc[key] = { hist:[], lastPush:-1, lastSort:-1, ref:db, refSm:db, lo:db - 12, loSm:db - 12, sm:db };
-  a.sm += (db - a.sm) * (1 - Math.exp(-dt * (db > a.sm ? 50 : 14)));
+  a.sm += (db - a.sm) * (1 - Math.exp(-dt * (db > a.sm ? 50 : rel || 14)));
   const range = S.agcRange, x = a.sm + S.gain;
   if (!S.autoGain) return clamp01((x - (-38 - range)) / range);
   if (now - a.lastPush >= 0.1) {
@@ -2261,25 +2335,52 @@ function fire(name, strength, now) {
       if (E.bt.vote < -1.8) { E.bt.next += P / 2; E.bt.vote = 0; }
     }
   }
-  E.env[name] = Math.max(E.env[name], strength); E.str[name] = strength;
+  E.env[name] = Math.max(E.env[name], strength);
   if ((name === "kick" || name === "snare") && E.bt.tempo) {
     const P = E.bt.period; let sl = -1;
     if (now - E.lastBeat < 0.12) sl = (E.beatIdx - 1 + 4) % 4; else if (E.bt.next - now < 0.12) sl = E.beatIdx % 4;
     if (sl >= 0) E.barAcc[sl] += name === "kick" ? 0.15 * strength : -0.1 * strength;
   }
   E.count[name]++; const tl = E.times[name]; tl.push(now); while (tl.length && tl[0] < now - 20) tl.shift();
+  // typical spacing of this source's recent hits (median of the last few gaps within 4 s) → envelope TTL
+  const g = []; for (let i = tl.length - 1; i > 0 && g.length < 7 && tl[i - 1] > now - 4; i--) g.push(tl[i] - tl[i - 1]);
+  if (g.length >= 2) { g.sort((a, b) => a - b); E.ioi[name] = g[g.length >> 1]; }
   if (window.__onEvent) window.__onEvent(name, now, strength);
 }
-// generic adaptive onset detector with peak picking
-function detect(name, d, flux, now, audible, extraOk) {
+// spacing of a source's hits while it is still active (0 once it has been quiet for a few of its own periods)
+function recentIoi(name, now) {
+  const p = name === "beat" ? E.bt.tempo : E.ioi[name], tl = E.times[name];
+  return p && tl.length && now - tl[tl.length - 1] < 4 * p + 0.5 ? p : 0;
+}
+// Envelope TTL: each hit envelope decays at its base rate, or faster when hits are closer together, so it is
+// down to ~15 % (e^-1.9) when the next hit is due. Without this a 117 ms bassline / kick roll never drops
+// below ~40 % between hits and reads as a steady glow.
+function decayEnvelopes(dt, now) {
+  for (const k in E.env) {
+    const p = recentIoi(k, now);
+    E.env[k] *= Math.exp(-dt * (p ? Math.max(DECAY[k], Math.min(30, 1.9 / p)) : DECAY[k]));
+  }
+}
+// release rate (1/s) for low-end levels: follows the kick / bass-hit spacing the same way (9/s when sparse)
+function lowRelease(now) {
+  const p = Math.min(recentIoi("bassHit", now) || 9, recentIoi("kick", now) || 9);
+  return p < 9 ? Math.max(9, Math.min(35, 2.3 / p)) : 9;
+}
+// generic adaptive onset detector with peak picking.
+// Default threshold: mean + k·sd of the last 1.5 s. With robust=true it is median + k·(p95 − median)
+// instead — the mean/sd version rises with the hit rate itself, so dense hits (16th basslines) would
+// raise their own threshold and get lost.
+function detect(name, d, flux, now, audible, extraOk, robust) {
   const h = d.hist; h.push(flux); if (h.length > 150) h.shift();
   let mean = 0; for (const v of h) mean += v; mean /= h.length;
   let vr = 0; for (const v of h) vr += (v - mean) * (v - mean); const sd = Math.sqrt(vr / h.length);
-  const k = 3.2 - 2.4 * S.onsetSens;                              // sensitivity → threshold (sd units)
   const p = d.p1, isPeak = p > flux && p >= d.p2;
   d.p2 = d.p1; d.p1 = flux;
   d.max = Math.max(d.max * Math.exp(-0.01 * 0.15), p, 0.5);
-  d.thr = mean + k * sd + 0.6;
+  if (robust) {
+    const s = h.slice().sort((a, b) => a - b), med = s[s.length >> 1], q = s[Math.floor(0.95 * (s.length - 1))];
+    d.thr = med + Math.max(0.8, (0.85 - 0.6 * S.onsetSens) * (q - med)) + 0.3;
+  } else d.thr = mean + (3.2 - 2.4 * S.onsetSens) * sd + 0.6;     // sensitivity → threshold (sd units)
   if (window.__onCand && isPeak && p > mean + 0.8 * sd) window.__onCand(name, now, { p, thr: d.thr, mean, sd, ...E.jump, rs: E.rawF.sub, rsn: E.rawF.sn, rhi: E.rawF.hi, g: E.gref });
   if (h.length > 30 && audible && isPeak && p > d.thr && now - d.last > d.refr && (!extraOk || extraOk(p))) {
     d.last = now;
@@ -2313,7 +2414,6 @@ function estimateTempo(now) {
   if (!B.votes) B.votes = new Float32Array(71);                // bins: 70..140 BPM
   for (let i = 0; i < 71; i++) B.votes[i] *= 0.968;           // per 0.33 s ≈ e^(-t/10s)
   if (conf > 0.12) { const fb = fold(60 / Praw) - 70; for (let i = Math.max(0, Math.floor(fb) - 2); i <= Math.min(70, Math.ceil(fb) + 2); i++) B.votes[i] += conf * Math.exp(-0.5 * Math.pow((i - fb) / 1.2, 2)); }
-  B.lastRaw = Praw;
   if (conf < 0.12) return;                                         // no usable periodicity in this window
   let P = Praw;
   if (B.tempo) { while (P > B.tempo * 1.4) P /= 2; while (P < B.tempo * 0.7) P *= 2; }   // half/double-time = same tempo
@@ -2326,7 +2426,7 @@ function estimateTempo(now) {
     const sorted = B.pHist.slice().sort((x, y) => x - y), med = sorted[sorted.length >> 1];
     const inl = B.pHist.filter(x => Math.abs(x - med) / med < 0.04);
     B.period = inl.reduce((x, y) => x + y, 0) / inl.length;
-    if (inl.length >= 5 && E.rhythmic) { B.tempo = B.period; B.foundAt = now; B.alt = []; B.lastGridHit = now; B.voteSw = 0; }
+    if (inl.length >= 5 && E.rhythmic) { B.tempo = B.period; B.alt = []; B.lastGridHit = now; B.voteSw = 0; }
   } else {
     // ---- established tempo: very sticky moving average, but a clearly different tempo that
     //      three estimates in a row (≈1 s) agree on takes over immediately
@@ -2407,8 +2507,7 @@ function onBeat(now, strength, silent) {
 // one analysis step: d = Float32Array of dB per FFT bin
 function processSpectrum(d, now, dt) {
   E.t = now;
-  if (!E.prev || E.prev.length !== d.length) E.prev = new Float32Array(d.length).fill(-100);
-  for (const k in E.env) E.env[k] *= Math.exp(-dt * DECAY[k]);
+  decayEnvelopes(dt, now);
 
   // --- band energies & levels
   const dbSub = bandDb(d, 35, 150), dbLow = bandDb(d, 35, 350), dbMid = bandDb(d, 350, 2500),
@@ -2433,7 +2532,11 @@ function processSpectrum(d, now, dt) {
   E.jump = {};
   for (const k in F) E.jump[k] = Math.max(jumpAt(k, nH), nH > 0 ? jumpAt(k, nH - 1) : 0);
   const ease = (cur, tgt, up, down) => cur + (tgt - cur) * (1 - Math.exp(-dt * (tgt > cur ? up : down)));
-  E.lv.bass   = ease(E.lv.bass,   level("low",  dbLow,  dt, now), 40, 9);
+  // low end lets go faster when low hits come quickly: the dB smoother before the auto-level and the
+  // output ease both follow the kick / bass-hit spacing (two cascaded 14/s + 9/s smoothers flattened a
+  // 117 ms bassline to ~4 % of its swing)
+  const relLow = lowRelease(now), smLow = relLow > 9 ? Math.min(60, 3 * relLow) : 14;
+  E.lv.bass   = ease(E.lv.bass,   level("low",  dbLow,  dt, now, smLow), 40, relLow);
   E.lv.mid    = ease(E.lv.mid,    level("mid",  dbMid,  dt, now), 30, 8);
   E.lv.treble = ease(E.lv.treble, level("high", dbHigh, dt, now), 45, 12);
   E.lv.loud   = ease(E.lv.loud,   level("all",  dbAll,  dt, now), 12, 3);
@@ -2452,8 +2555,8 @@ function processSpectrum(d, now, dt) {
   // --- live-processing sources (not beat detection)
   const bandAt = (pos, w) => { const f = posToHz(pos); return [f / Math.pow(2, w / 2), f * Math.pow(2, w / 2)]; };
   const [aLo, aHi] = bandAt(S.bandAPos, S.bandAW), [bLo, bHi] = bandAt(S.bandBPos, S.bandBW);
-  E.bands = { aLo, aHi, bLo, bHi };
-  E.lv.bandA = ease(E.lv.bandA, level("bA", bandDb(d, aLo, aHi), dt, now), 40, 9);
+  const lowA = aHi <= 600;                               // a bass-range custom band follows the low-end timing too
+  E.lv.bandA = ease(E.lv.bandA, level("bA", bandDb(d, aLo, aHi), dt, now, lowA ? smLow : 14), 40, lowA ? relLow : 9);
   E.lv.bandB = ease(E.lv.bandB, level("bB", bandDb(d, bLo, bHi), dt, now), 40, 9);
   // tone brightness: spectral centroid on a log scale, 200 Hz → 0, 6 kHz → 1
   E.lv.tone = clamp01(Math.log2(Math.max(E.centroid, 1) / 200) / Math.log2(30));
@@ -2490,27 +2593,29 @@ function processSpectrum(d, now, dt) {
       let st = E.pf[key]; if (!st) st = E.pf[key] = { f:p, s:p };
       st.f += (p - st.f) * (1 - Math.exp(-dt / 0.03)); st.s += (p - st.s) * (1 - Math.exp(-dt / 1.5));
       return audible && st.s > 0 ? clamp01((st.f / st.s - 1) / 1.5) : 0; };
-    E.lv.bassP = ease(E.lv.bassP, pb("b", 30, 250), 60, 10);
+    E.lv.bassP = ease(E.lv.bassP, pb("b", 30, 250), 60, Math.max(10, relLow));
     E.lv.midP = ease(E.lv.midP, pb("m", 250, 4000), 60, 12);
     E.lv.trebP = ease(E.lv.trebP, pb("t", 4000, 16000), 60, 14); }
 
   // --- positive spectral flux per region (dB, so volume-independent)
   const k0 = binOf(35), k1 = binOf(110), s0 = binOf(1000), s1 = binOf(5000), h0 = binOf(7000), h1 = Math.min(d.length - 1, binOf(16000)),
-        l1 = binOf(250), t1 = Math.min(d.length - 1, binOf(5000));
-  let fk = 0, fs = 0, fh = 0, fl = 0, ft = 0;
-  if (!E.prevF) E.prevF = new Float32Array(d.length).fill(-110);
+        l1 = binOf(250);
+  let fk = 0, fs = 0, fh = 0, fb = 0;
+  if (!E.prevF) { E.prevF = new Float32Array(d.length).fill(-110); E.prevB = new Float32Array(d.length).fill(-110); }
   const flK = Math.max(E.fref.sub - 35, E.gref - 45), flS = Math.max(E.fref.sn - 35, E.gref - 45), flH = Math.max(E.fref.hi - 35, E.gref - 70);
+  const flB = Math.max(Math.max(E.fref.sub, E.fref.lowb) - 30, E.gref - 40);
   for (let i = 1; i <= h1; i++) {
-    const v = d[i] > -100 ? d[i] : -100, dv = v - E.prev[i]; E.prev[i] = v;
     const fl0 = i <= k1 ? flK : i < h0 ? flS : flH, vf = Math.max(d[i], fl0), dvf = vf - E.prevF[i]; E.prevF[i] = vf;
     if (dvf > 0) {
       if (i >= k0 && i <= k1) fk += dvf;
       if (i >= s0 && i <= s1) fs += dvf;
       if (i >= h0) fh += dvf;
     }
-    if (dv > 0) { if (i >= k0 && i <= l1) fl += dv; else if (i > l1 && i <= t1) ft += dv; }
+    // bass-hit flux, 35–250 Hz, per bin with no neighbour max-filter: a new bass note at a new pitch lights
+    // up new bins even when the overall low-end level hardly changes (legato lines, 808 glides)
+    if (i >= k0 && i <= l1) { const vb = Math.max(d[i], flB), dvb = vb - E.prevB[i]; E.prevB[i] = vb; if (dvb > 0) fb += dvb; }
   }
-  fk /= (k1 - k0 + 1); fs /= (s1 - s0 + 1); fh /= (h1 - h0 + 1);
+  fk /= (k1 - k0 + 1); fs /= (s1 - s0 + 1); fh /= (h1 - h0 + 1); fb /= (l1 - k0 + 1);
   // Onset strength for tempo/beat: SuperFlux (Böck & Widmer 2013, as in librosa/madmom) — log energy in
   // 36 log-spaced bands (30 Hz–10 kHz), compared with the frame 20 ms earlier after a ±1-band max filter
   // (ignores vibrato/slides), positive changes averaged over bands.
@@ -2533,12 +2638,6 @@ function processSpectrum(d, now, dt) {
     const prv = E.sfHist[0];
     for (let k = 0; k < nb; k++) { const pm = Math.max(prv[k], prv[k - 1] ?? -999, prv[k + 1] ?? -999); tempoFlux += Math.max(0, cur[k] - pm); }
     tempoFlux /= nb;
-    // per-instrument SuperFlux (kick / snare / hat frequency groups) for the hit detectors
-    if (!E.sfGroups) { E.sfGroups = { k:[], s:[], h:[] }; const hz0 = E.sr / E.fft;
-      E.sfBands.forEach(([b0, b1], k) => { const fc = (b0 + b1) / 2 * hz0;
-        if (fc >= 30 && fc < 150) E.sfGroups.k.push(k); if (fc >= 1000 && fc < 5000) E.sfGroups.s.push(k); if (fc >= 6000) E.sfGroups.h.push(k); }); }
-    const gf = ks => { let sum = 0; for (const k of ks) { const pm = Math.max(prv[k], prv[k - 1] ?? -999, prv[k + 1] ?? -999); sum += Math.max(0, cur[k] - pm); } return ks.length ? sum / ks.length : 0; };
-    E.sfK = gf(E.sfGroups.k); E.sfS = gf(E.sfGroups.s); E.sfH = gf(E.sfGroups.h);
   }
 
   // --- hit detectors
@@ -2549,12 +2648,16 @@ function processSpectrum(d, now, dt) {
   // kick: low-end onset that is about as big as a typical kick (bass-note onsets are much smaller)
   const kickHit = detect("kick", E.det.kick, fk, now, audible, () => {
     if (!(kJ >= Math.max(8, 0.45 * medKJ) && kJ >= J.sn - 20 && Fraw.sub >= gref - 25 && Fraw.sub >= E.fref.sub - 18)) return false;
-    // low-end candidates often come in two groups: kicks and (weaker) bass-note onsets. If the recent
-    // candidates split into two clear clusters, only the upper cluster counts as kicks.
+    // low-end candidates often come in two groups: kicks and (weaker) bass-note onsets. If the candidates
+    // of the last 4 s split into two clear clusters, only the upper cluster counts as kicks.
+    // Feature = jump + closeness to the band's recent peak. The jump alone shrinks when hits are close
+    // together (no time to decay in between), and comparing against older, sparser kicks used to file a
+    // tight kick pattern under "bass notes" (8th-note kicks at 128 BPM: 16 of 29 found; 16ths: none).
+    const feat = kJ + (Fraw.sub - E.fref.sub);
     if (!E.kc) E.kc = [];
-    E.kc.push(kJ); if (E.kc.length > 24) E.kc.shift();
+    E.kc.push([now, feat]); while (E.kc.length > 24 || (E.kc.length && E.kc[0][0] < now - 4)) E.kc.shift();
     if (E.kc.length < 8) return true;
-    const v = E.kc.slice().sort((a, b) => a - b);
+    const v = E.kc.map(x => x[1]).sort((a, b) => a - b);
     let best = 0, split = 0;
     for (let i = 2; i <= v.length - 2; i++) {               // 1-D two-cluster split (max between-class variance)
       const lo = v.slice(0, i), hi = v.slice(i), ml = lo.reduce((a, b) => a + b) / lo.length, mh = hi.reduce((a, b) => a + b) / hi.length;
@@ -2564,9 +2667,12 @@ function processSpectrum(d, now, dt) {
     const lo = v.slice(0, split), hi = v.slice(split);
     const ml = lo.reduce((a, b) => a + b, 0) / lo.length, mh = hi.reduce((a, b) => a + b, 0) / hi.length;
     const sd = Math.sqrt((lo.reduce((a, b) => a + (b - ml) ** 2, 0) + hi.reduce((a, b) => a + (b - mh) ** 2, 0)) / v.length) + 0.5;
-    const twoGroups = mh - ml > 2.5 * sd && mh - ml > 4 && Math.min(lo.length, hi.length) >= v.length * 0.25;
-    return !twoGroups || kJ >= (ml + mh) / 2;
+    const twoGroups = mh - ml > 2.5 * sd && mh - ml > 6 && Math.min(lo.length, hi.length) >= v.length * 0.25;   // ≥ 8 dB: frame-phase jitter alone is ~4 dB
+    return !twoGroups || feat >= (ml + mh) / 2;
   });
+  // bass hit: any low-end onset — kicks, bass notes, 808s, including a new note at a new pitch
+  detect("bassHit", E.det.bassHit, fb, now, audible, () =>
+    Math.max(Fraw.sub - E.fref.sub, Fraw.lowb - E.fref.lowb) > -30 && Math.max(Fraw.sub, Fraw.lowb) >= gref - 30, true);
   if (kickHit) {
     const tl = E.times.kick; E.lastKickGap = tl.length > 1 ? now - tl[tl.length - 2] : 99;
     E.kickJ.push(kJ); if (E.kickJ.length > 16) E.kickJ.shift();
@@ -2764,7 +2870,8 @@ function startFile(file) {
     el.play().then(() => { A.active = true; setStatus("Playing: " + file.name); }).catch(e => setStatus(audioErr(e, "Playback"), true));
   } catch (e) { setStatus(audioErr(e, "Audio file"), true); }
 }
-// built-in test track: 124 BPM, 8 bars with kick / bass, 4-bar breakdown, repeat
+// built-in test track: 124 BPM — 4 bars kick + off-beat bass, 4 bars kick + rolling 16th-note bass
+// (tight low-end hits), 4-bar breakdown, repeat
 function startTestBeat() {
   ensureCtx(); stopAudio();
   const ctx = A.ctx, out = ctx.createGain(); out.gain.value = 0.6;
@@ -2790,13 +2897,13 @@ function startTestBeat() {
       if (drop && s16 % 4 === 0) kick(next);
       if (s16 === 4 || s16 === 12) noise(next, 0.18, 1800, "bandpass", drop ? 0.7 : 0.35);
       if (s16 % 2 === 0) noise(next, 0.05, 8000, "highpass", drop ? 0.25 : 0.12);
-      if (drop && s16 % 4 === 2) bass(next, notes[Math.floor(step / 16) % 4], spb * 0.45);
+      if (drop && (bar < 4 ? s16 % 4 === 2 : s16 % 4 !== 0)) bass(next, notes[Math.floor(step / 16) % 4], bar < 4 ? spb * 0.45 : spb * 0.17);
       next += spb / 4; step++;
     }
   }, 25);
   A.gen = { timer, out }; A.active = true;
   $("btnTest").classList.add("on");
-  setStatus("Test beat playing — 124 BPM, 8 bars with kick then a 4-bar breakdown.");
+  setStatus("Test beat playing — 124 BPM: 4 bars kick + bass, 4 bars kick + fast 16th bass, then a 4-bar breakdown.");
 }
 function audioErr(e, what) {
   const n = e && e.name;
@@ -2834,7 +2941,7 @@ function tick() {
     A.analyser.getFloatFrequencyData(A.fdata);
     processSpectrum(A.fdata, now, dt);
   } else {
-    for (const k in E.env) E.env[k] *= Math.exp(-dt * DECAY[k]);
+    decayEnvelopes(dt, now);
     for (const k in E.lv) E.lv[k] *= Math.exp(-dt * 2);
     if (S.bpm > 0) {                                   // auto-pulse: synthetic beats when nothing is connected
       autoPulseAcc += dt * S.bpm / 60;
@@ -2867,22 +2974,32 @@ function amt(t) {
 }
 let anySoloCached = false;
 // Auto-scale: each trigger is rescaled to its own recent range, so its strongest moments always reach 1.
-// Hits: divided by the strongest recent hit. Levels: stretched between their recent low and high.
+// Hits: divided by the strongest recent hit. Levels: stretched between the 5th and 95th percentile of the
+// last ~10 s, with a soft knee on top. (The old min/max tracker drifted inward at 0.2/s, collapsed to its
+// minimum span within seconds and left levels pinned at 0 or 1 for 30–55 % of the time on real songs.)
+const NORM_FLOOR = { tone:0.08, noise:0.1, change:0.15 };       // smallest span a level is stretched over
+const softTop = x => x <= 0 ? 0 : x < 0.8 ? x : 0.8 + 0.2 * (1 - Math.exp(-(x - 0.8) / 0.2));
 function updateNorm(dt, list) {
   if (!V.nt) V.nt = {};
+  V.t = (V.t || 0) + dt;
   const used = list ? new Set(list) : new Set(TARGETS.map(([t]) => S["r_" + t]));
   for (const src of used) {
     if (src === "none") continue;
     const raw = srcVal(src); let n = V.nt[src];
-    if (!n) n = V.nt[src] = { pk:0.3, lo:raw, hi:raw, v:raw };
+    if (!n) n = V.nt[src] = { pk:0.3, lo:raw, hi:raw, v:raw, h:[], tp:-1, ts:-1 };
     if (CIRCULAR_SOURCES.has(src)) { n.v = raw; continue; }
     if (EVENT_SOURCES.has(src)) {
       n.pk = Math.max(raw, n.pk * Math.exp(-dt * 0.08), 0.15);
       n.v = S.normalize ? clamp01(raw / n.pk) : raw;
     } else {
-      n.hi = Math.max(raw, n.hi - dt * 0.2); n.lo = Math.min(raw, n.lo + dt * 0.2);
-      const span = Math.max(n.hi - n.lo, src === "tone" ? 0.03 : src === "noise" ? 0.06 : 0.12);
-      n.v = S.normalize ? clamp01((raw - n.lo) / span) : raw;
+      if (V.t - n.tp >= 0.1) { n.tp = V.t; n.h.push(raw); if (n.h.length > 100) n.h.shift(); }
+      if (V.t - n.ts >= 0.5 && n.h.length >= 5) {
+        n.ts = V.t; const s = n.h.slice().sort((p, q) => p - q);
+        n.lo5 = s[Math.floor(0.05 * (s.length - 1))]; n.hi95 = s[Math.floor(0.95 * (s.length - 1))];
+      }
+      if (n.lo5 != null) { const k = 1 - Math.exp(-dt / 0.8); n.lo += (n.lo5 - n.lo) * k; n.hi += (n.hi95 - n.hi) * k; }
+      const span = Math.max(n.hi - n.lo, NORM_FLOOR[src] ?? 0.2);
+      n.v = S.normalize ? softTop((raw - n.lo) / span) : raw;
     }
   }
 }
@@ -2900,16 +3017,27 @@ function computeVisuals(dt, spawnFn) {
   anySoloCached = anySolo();
   updateNorm(dt, V.normAll ? ALLSRC : undefined);
   // speed: events give a forward surge; levels make quiet parts drift and loud parts rush
+  // base settings wander on their own (slow, smooth): speed, wind, turbulence, spin, size and density
+  V.dtime = (V.dtime || 0) + dt;
+  const dA = +S.drift || 0, tt = V.dtime * 2 * Math.PI / Math.max(5, +S.driftPeriod || 90);
+  const wander = (x, sd) => 0.5 * Math.sin(x * 0.71 + sd * 12.9) + 0.3 * Math.sin(x * 1.37 + sd * 4.1) + 0.2 * Math.sin(x * 2.93 + sd * 7.7);
+  const speedB = S.speed * (1 + 0.35 * dA * wander(tt, 1)), windB = S.wind * (1 + 0.5 * dA * wander(tt * 0.8, 2)) + 0.06 * dA * wander(tt * 0.5, 9);
+  o.sizeMul = 1 + 0.18 * dA * wander(tt * 0.9, 5);
+  o.snowDens = 1 - 0.3 * dA * (0.5 + 0.5 * wander(tt * 0.7, 6));
+  // rain & leaves: sparse and subtle most of the time, with an occasional short denser spell
+  const spell = (sd, f) => { const calm = 0.2 + 0.12 * (0.5 + 0.5 * wander(tt * 3.1, sd + 1)), g = 0.5 + 0.5 * wander(tt * f, sd);
+    return 1 - (+S.sporadic || 0) * (1 - (calm + (1 - calm) * sstep(0.74, 0.93, g))); };
+  o.rainDens = spell(7, 1.9); o.leafDens = spell(11, 1.6);
   const a = amt("speed"), v = sv("speed");
   o.surge = isEv("speed") ? 1 + 6 * a * v : Math.max(0.05, 1 - a + a * (0.2 + 1.6 * v));
-  V.phase += dt * S.speed * o.surge;
+  V.phase += dt * speedB * o.surge;
   o.push = rv("push");
   o.pulse = 1 + 0.9 * rv("size");
   o.spinRate = S.rot * 1 + 9 * rv("spin");                     // flake self-rotation (rad/s-ish)
   V.rot += dt * o.spinRate;
-  o.swirlRate = S.spin * 0.5 + 2.2 * rv("swirl") * (S.spin < 0 ? -1 : 1);
+  o.swirlRate = 2.2 * rv("swirl");                                // fire sway only: the particle field no longer rotates
   V.spin += dt * o.swirlRate;
-  o.windRate = S.wind * Math.max(0.25, S.speed) + 3.5 * rv("wind") * (S.wind < 0 ? -1 : 1);
+  o.windRate = windB * Math.max(0.25, speedB) + 3.5 * rv("wind") * (S.wind < 0 ? -1 : 1);
   V.wind += dt * o.windRate;
   o.density = clamp01(1 - Math.min(amt("density"), 1.15) * (1 - sv("density")) * 0.85);
   const ab = amt("bright"); o.brightMul = (1 - 0.6 * Math.min(ab, 1)) + 1.1 * ab * sv("bright");
@@ -2924,13 +3052,37 @@ function computeVisuals(dt, spawnFn) {
   const pt = amt("palette") > 0 ? (sv("palette") * Math.min(1, amt("palette")) + (amt("palette") > 1 ? (amt("palette") - 1) * 0.15 * sv("palette") : 0)) : 0;
   V.pal = V.pal ?? 0; { let dd = pt - V.pal; dd -= Math.round(dd); V.pal += dd * (1 - Math.exp(-dt * 3)); }
   o.hue = V.hue + V.hueKick + V.pal;
-  o.turbMul = 1 + 2.5 * rv("turb");
+  // wind gusts: random arrivals (more often in stronger wind), plus the "wind gusts" route — a hit
+  // starts a gust, a level raises how often they come. Finished gusts fold into the steady wind.
+  if (!V.gusts) { V.gusts = []; V.gustBase = 0; }
+  const gAmt = S.gust ?? 0.8, wMag = Math.min(1.5, Math.abs(windB));
+  const addGust = k => {
+    if (V.gusts.length >= GUST_MAX || k <= 0) return;
+    const dir = Math.abs(windB) > 0.02 ? Math.sign(windB) : (Math.random() < 0.5 ? -1 : 1);
+    // peak extra wind ≈ 0.6–1.2× the steady wind (plus a little in calm air); push = ∫ speed = peak · T · e
+    const T = 1.5 + 2 * Math.random(), vp = k * (0.3 + 0.9 * wMag * Math.max(0.25, S.speed)) * (0.6 + 0.6 * Math.random());
+    const D = Math.min(6, vp * T * Math.E);
+    V.gusts.push({ e: 0, dir, c: 0.35 + 0.3 * Math.random(), T, D: dir * D, lift: 0.06 * D });
+  };
+  if (Math.random() < dt * gAmt * (0.05 + 0.12 * wMag)) addGust(gAmt * (0.6 + 0.6 * Math.random()));
+  if (isEv("swirl")) { if (newEvents("swirl") > 0 && Math.random() < 0.7) addGust(0.5 + 0.9 * amt("swirl") * sv("swirl")); }
+  else if (Math.random() < dt * 0.5 * rv("swirl")) addGust(0.6 + 0.6 * sv("swirl"));
+  o.gust = 0; o.gustDir = Math.sign(windB) || 1;
+  V.gusts = V.gusts.filter(g => {
+    g.e += dt;
+    if (g.e > 2.8 / g.c + 8 * g.T) { V.gustBase += g.D; return false; }
+    const tau = g.e - 1.2 / g.c;                                   // at the centre of the field
+    if (tau > 0) { const r = tau / g.T, v = Math.abs(g.D) * r * Math.exp(-r) / g.T; if (v / 0.6 > o.gust) o.gustDir = g.dir; o.gust += v / 0.6; }
+    return true;
+  });
+  o.gust = Math.min(1.5, o.gust);
+  o.turbMul = (1 + 2.5 * rv("turb")) * (1 + 0.5 * dA * wander(tt * 1.3, 3)) * (1 + 0.35 * o.gust);
   o.glowMul = 1 + 1.5 * rv("glow");
   o.trails = Math.min(0.97, S.trails + (0.97 - S.trails) * Math.min(1, 0.8 * rv("trails")));
-  // spawning: events → one burst each, levels → a steady stream
+  // surges: events → one denser patch each; levels → a new patch whenever enough has built up
   let n = 0;
   if (isEv("spawn")) { const ne = newEvents("spawn"); if (ne > 0) n = S.burstSize * amt("spawn") * (0.4 + 0.6 * sv("spawn")) * Math.min(ne, 2); }
-  else { V.spawnAcc += dt * rv("spawn") * S.burstSize * 1.5; n = Math.floor(V.spawnAcc); V.spawnAcc -= n; }
+  else { V.spawnAcc += dt * rv("spawn") * S.burstSize * 1.5; if (V.spawnAcc >= S.burstSize * 0.5) { n = V.spawnAcc; V.spawnAcc = 0; } }
   o.spawned = n >= 1 ? spawnFn(n) : 0; V.spawned += o.spawned;
   // per-effect drive shown on the pulse meters
   o.drive = {};
@@ -2942,7 +3094,7 @@ function computeVisuals(dt, spawnFn) {
    METER + STATS
    ============================================================ */
 const meter = $("meter"), mctx = meter.getContext("2d");
-const LAMP_COL = { beat:"143,211,255", kick:"124,198,255", snare:"255,176,120", hat:"255,156,240", bar:"170,255,190", drop:"255,90,90" };
+const LAMP_COL = { beat:"143,211,255", kick:"124,198,255", bassHit:"120,150,255", snare:"255,176,120", hat:"255,156,240", bar:"170,255,190", drop:"255,90,90" };
 let statT = 0;
 function drawMeter(now) {
   const W = meter.width, H = meter.height;
@@ -3007,11 +3159,13 @@ function setCommonUniforms(u, now, vis) {
   gl.uniform1f(u.uTime, now); gl.uniform1f(u.uAspect, fboW / fboH); gl.uniform1f(u.uResY, fboH); gl.uniform1f(u.uMaxPoint, MAX_POINT);
   const leaves = S.scene === "leaves", rain = S.scene === "rain";
   gl.uniform1i(u.uMode, fire ? 3 : (modeIdx[leaves ? S.leafMode : rain ? S.rainMode : S.mode] ?? 0));
-  gl.uniform1f(u.uSize, fire ? S.emberSize : leaves ? S.leafSize : rain ? S.rainLen : S.size);
+  gl.uniform1f(u.uSize, (fire ? S.emberSize : leaves ? S.leafSize : rain ? S.rainLen : S.size) * (vis.sizeMul || 1));
+  gl.uniform1f(u.uPatchy, 0); surgeUniforms(u, 1); gustUniforms(u);
+  gl.uniform1f(u.uLeafSwing, S.leafSwing * (1 + 0.6 * (vis.gust || 0))); gl.uniform1f(u.uLeafTumble, S.leafTumble * (1 + 0.8 * (vis.gust || 0)));
   gl.uniform1f(u.uRain, rain ? 1 : 0); gl.uniform1f(u.uFieldR, 0);
   gl.uniform1f(u.uLeaf, leaves ? 1 : 0); gl.uniform1f(u.uLeafTumble, S.leafTumble); gl.uniform1f(u.uLeafSwing, S.leafSwing);
   gl.uniform1f(u.uLeafKind, +S.leafKind || 0); gl.uniform1f(u.uLeafDetail, S.leafDetail);
-  if (u["uLeafCols[0]"]) gl.uniform3fv(u["uLeafCols[0]"], [S.leafCol1, S.leafCol2, S.leafCol3, S.leafCol4].flatMap(c => hex2rgb(c).map(v => v * 1.7))); gl.uniform1f(u.uSpinAngle, V.spin); gl.uniform1f(u.uRotPhase, V.rot);
+  if (u["uLeafCols[0]"]) gl.uniform3fv(u["uLeafCols[0]"], [S.leafCol1, S.leafCol2, S.leafCol3, S.leafCol4].flatMap(c => hex2rgb(c).map(v => v * 1.7))); gl.uniform1f(u.uRotPhase, V.rot);
   gl.uniform1f(u.uPulse, vis.pulse); gl.uniform1f(u.uBrightMul, vis.brightMul); gl.uniform1f(u.uTwinkle, vis.twinkle);
   if (fire) { gl.uniform3fv(u.uColA, srgb2lin(hex2rgb(S.fireCore)).map(v => v * 1.6)); gl.uniform3fv(u.uColB, srgb2lin(hex2rgb(S.fireEdge))); }
   else if (rain) { const c = hex2rgb(S.rainCol); gl.uniform3fv(u.uColA, c); gl.uniform3fv(u.uColB, c.map(v => Math.min(1, v * 0.6 + 0.4))); }
@@ -3030,15 +3184,14 @@ function drawTreeScene(now, dt, vis, lean) {
   const dream = Math.min(1, S.treeDream * (0.3 + 0.7 * trip) + 0.25 * trip);
   const pulse = 1 + (vis.pulse - 1) * react, bright = 1 + (vis.brightMul - 1) * react;
   // music → wind: swirl drives sway, push gives shockwave gusts, the wind route adds steady gusts
-  const windEff = sea.wind * (0.7 + 0.5 * react * Math.min(2, rv("swirl"))) + react * (0.35 * vis.push + 0.12 * Math.min(4, Math.abs(vis.windRate)));
-  const wdir = (vis.windRate || S.wind) < 0 ? -1 : 1;
+  const windEff = sea.wind * (0.7 + 0.5 * react * Math.min(2, rv("swirl"))) + react * (0.35 * vis.push + 0.12 * Math.min(4, Math.abs(vis.windRate))) + 0.5 * vis.gust;
+  const wdir = vis.gust > 0.3 ? vis.gustDir : (vis.windRate || S.wind) < 0 ? -1 : 1;
   const dens = Math.min(1.3, 1 - react * (1 - Math.min(1.3, 0.3 + 0.7 * vis.density / 0.85)));   // "density" route thins or thickens the weather
   SEA.swayT += dt * (0.5 + 0.9 * windEff);
   SEA.yaw += dt * S.treeOrbit * 0.12;
   // the camera only sways a little (more by the end); the weather field rotates a little too, but is a
   // square bigger than the screen's diagonal so no edge can ever come into view
   const yawMax = (0.12 + 0.3 * trip) * Math.min(1, S.treeOrbit * 3), yaw = Math.sin(SEA.yaw * 2.5) * yawMax;
-  const rotMax = 0.04 + 0.22 * trip, spinA = Math.sin(V.spin * 0.5) * rotMax;
   const fieldR = Math.hypot(asp, 1) + 0.25, fieldK = (fieldR * fieldR) / ((asp + 0.25) * 1.2);  // more particles for the bigger field
   SEA.drift += dt * (0.01 + 0.05 * windEff) * wdir;
   const scale = +S.treeSize, focal = 1.9, dist = 3.4, pitch = 0.06, camY = 0.05 * scale;
@@ -3076,6 +3229,7 @@ function drawTreeScene(now, dt, vis, lean) {
   const brown = sea.brown, leafCols = TREE_LEAF_COLS.map(c => mix3(c, [0.36, 0.22, 0.10], Math.max(0, brown - 0.5) * 0.9));
   const snowCol = mix3([0.85, 0.9, 1.0], L, 0.3);
   const uB = progBr.u, uC = progCan.u;
+  const drawPine = () => {
   gl.useProgram(progBr.p); cam(uB);
   gl.uniform1f(uB.uMinR, 1.1 / fboH);
   gl.uniform3fv(uB.uBark, mix3(sea.bark, [0.50, 0.27, 0.14], 0.55 * pose.m));        // ponderosa's cinnamon-orange bark plates
@@ -3094,54 +3248,56 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.bindVertexArray(TREE.brVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, TREE.nSeg);
   gl.useProgram(progCan.p);
   gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, TREE.nFront, TREE.nPts - TREE.nFront);
+  };
 
-  // 4. weather: falling leaves, rain and snow cross-fade (each fades a random subset in or out, never all at once)
+  // 4. weather: falling leaves, rain and snow cross-fade (each fades a random subset in or out, never all at once).
+  //    Drawn in two depth slices around the tree, so it stands in front of most of the weather.
+  const drawWeather = (win) => {
   u = progP.u; gl.useProgram(progP.p);
+  gl.uniform2f(u.uDepthWin, win[0], win[1]);
   setCommonUniforms(u, now, vis);
   const tripHue = vis.hue * 0.25 * react + trip * now * 0.015;
   const weatherU = u => {
-    gl.uniform1i(u.uMode, 1); gl.uniform1f(u.uFieldR, fieldR); gl.uniform1f(u.uSpinAngle, spinA);
+    gl.uniform1i(u.uMode, 1); gl.uniform1f(u.uFieldR, fieldR);
     gl.uniform1f(u.uPulse, pulse); gl.uniform1f(u.uBrightMul, bright);
     gl.uniform1f(u.uHue, tripHue); gl.uniform1f(u.uHueSpread, 0.6 * trip);
   };
   weatherU(u);
-  gl.uniform1f(u.uWindPhase, SEA.drift * 40 + V.wind * 0.5 * react);
+  SURGE.wind = SEA.drift * 40 + V.wind * 0.5 * react + V.gustBase;
+  gl.uniform1f(u.uWindPhase, SURGE.wind);
   gl.uniform1f(u.uSizeVar, 0.6); gl.uniform1f(u.uTurb, (0.4 + 0.6 * windEff) * (1 + (vis.turbMul - 1) * react)); gl.uniform1f(u.uDof, 0.5 * dream + 0.15);
   gl.uniform1f(u.uPush, vis.push * 0.5 * react); gl.uniform1f(u.uLean, -windEff * wdir * 1.4);
   gl.bindVertexArray(vao);
-  const layer = (w, count) => { w *= dens; gl.uniform1f(u.uDensity, Math.min(1, w)); if (w > 0.005 && count > 0) gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, count | 0)); };
+  // each layer: the base field, then its density surges (weighted by how present that weather is)
+  const layer = (w, count, k, sporadic) => {
+    gl.uniform1f(u.uPhaseK, k); gl.uniform1f(u.uPatchy, sporadic ? 0.8 * (+S.sporadic || 0) : 0);
+    const ws = w * (0.5 + 0.5 * react); w *= dens * (sporadic || 1);
+    gl.uniform1f(u.uDensity, Math.min(1, w)); if (w > 0.005 && count > 0) gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, count | 0));
+    if (count > 0) drawSurge(u, count, ws);
+  };
   // leaves (solid, drawn over)
   gl.uniform1f(u.uLeaf, 1); gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uSize, 0.8); gl.uniform1f(u.uPhase, V.phase * 0.7);
   gl.uniform1f(u.uLeafKind, 0); gl.uniform1f(u.uLeafTumble, 0.6 + windEff); gl.uniform1f(u.uLeafSwing, 0.6 + 0.6 * windEff); gl.uniform1f(u.uLeafDetail, 0.6);
   if (u["uLeafCols[0]"]) gl.uniform3fv(u["uLeafCols[0]"], leafCols.flatMap(c => c.map((v, i) => v * L[i] * 1.5)));
-  layer(sea.leafFall, 650 * wAmt * fieldK);
+  layer(sea.leafFall, 650 * wAmt * fieldK, 0.7, vis.leafDens);
   // rain and snow glow softly (additive) — the same depth blur keeps all three in one style
   gl.blendFunc(gl.ONE, gl.ONE);
   gl.uniform1f(u.uLeaf, 0); gl.uniform1f(u.uRain, 1); gl.uniform1f(u.uSize, 1.0); gl.uniform1f(u.uPhase, V.phase * 4.5); gl.uniform1f(u.uTwinkle, 0);
   gl.uniform3fv(u.uColA, L.map((v, i) => v * [0.55, 0.65, 0.85][i])); gl.uniform3fv(u.uColB, L.map(v => v * 0.8)); gl.uniform1f(u.uThick, 0.8);
-  layer(sea.rain, 7000 * wAmt * fieldK);
+  layer(sea.rain, 7000 * wAmt * fieldK, 4.5, vis.rainDens);
   // snow: small and sparse at first, heavier and bigger as winter deepens; sparkles in the dreamlike end
   const heavy = sstep(0.34, 1.0, prog);
   gl.uniform1f(u.uRain, 0); gl.uniform1f(u.uSize, 0.4 + 0.4 * heavy); gl.uniform1f(u.uPhase, V.phase * (0.7 + 0.3 * heavy)); gl.uniform1f(u.uTwinkle, vis.twinkle * 0.5 * react + 0.8 * trip);
   gl.uniform1f(u.uBokeh, 0.3 + 0.5 * dream); gl.uniform1f(u.uDetail, 0.6); gl.uniform1f(u.uThick, 1.0);
   gl.uniform3fv(u.uColA, mix3([0.85, 0.92, 1.05], L, 0.3)); gl.uniform3fv(u.uColB, [1, 1, 1]);
-  layer(sea.snow, (4000 + 14000 * heavy) * wAmt * fieldK);
-
-  // 5. "spawn" bursts: a flurry of whichever weather is strongest right now
-  if (now < burstLiveUntil) {
-    const kind = sea.leafFall >= Math.max(sea.rain, sea.snow) ? "leaf" : sea.rain > sea.snow ? "rain" : "snow";
-    u = progB.u; gl.useProgram(progB.p);
-    setCommonUniforms(u, now, vis);
-    weatherU(u); gl.uniform1f(u.uBurstSpeed, S.burstSpeed * (0.5 + 0.5 * react));
-    gl.uniform1f(u.uLeaf, kind === "leaf" ? 1 : 0); gl.uniform1f(u.uRain, kind === "rain" ? 1 : 0);
-    gl.uniform1f(u.uSize, kind === "leaf" ? 0.8 : kind === "rain" ? 1.0 : 0.55);
-    gl.uniform1f(u.uLeafTumble, 0.6 + windEff); gl.uniform1f(u.uLeafKind, 0); gl.uniform1f(u.uLeafDetail, 0.6);
-    if (kind === "leaf") { if (u["uLeafCols[0]"]) gl.uniform3fv(u["uLeafCols[0]"], leafCols.flatMap(c => c.map((v, i) => v * L[i] * 1.5))); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
-    else { gl.blendFunc(gl.ONE, gl.ONE);
-      if (kind === "rain") { gl.uniform3fv(u.uColA, L.map((v, i) => v * [0.55, 0.65, 0.85][i])); gl.uniform3fv(u.uColB, L.map(v => v * 0.8)); gl.uniform1f(u.uThick, 0.8); }
-      else { gl.uniform3fv(u.uColA, mix3([0.85, 0.92, 1.05], L, 0.3)); gl.uniform3fv(u.uColB, [1, 1, 1]); gl.uniform1f(u.uBokeh, 0.35 + 0.5 * S.treeDream); } }
-    gl.bindVertexArray(burstVao); gl.drawArrays(gl.POINTS, 0, BURST_MAX);
-  }
+  layer(sea.snow, (4000 + 14000 * heavy) * wAmt * fieldK, 0.7 + 0.3 * heavy, 0);
+  gl.uniform2f(u.uDepthWin, 0, 0);
+  };
+  const TREE_FRONT = 0.8;                    // depth of the tree within the weather field: ~80 % of particles fall behind it
+  drawWeather([-1, TREE_FRONT]);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  drawPine();
+  drawWeather([TREE_FRONT, 2]);
 
   // 6. the window we're looking through
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -3156,8 +3312,9 @@ function frame(nowMs) {
   if (OFFLINE) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, Math.max(0.0005, (nowMs - last) / 1000)); last = nowMs;
   const now = clock();
-  const vis = computeVisuals(dt, spawnBurst);
+  const vis = computeVisuals(dt, spawnSurge);
   lastVis = vis;
+  updateSurges(now);
   if (+S.autoShuffle > 0 && E.live) {
     if (V.barSeen == null) V.barSeen = E.count.bar;
     if (E.count.bar - V.barSeen >= +S.autoShuffle) { V.barSeen = E.count.bar; shuffleRoutes(true); }
@@ -3174,7 +3331,7 @@ function frame(nowMs) {
 
   gl.blendFunc(gl.ONE, gl.ONE);
   const fire = S.scene === "fire";
-  const lean = Math.max(-1.5, Math.min(1.5, vis.windRate * 0.25));
+  const lean = Math.max(-1.5, Math.min(1.5, vis.windRate * 0.25 + 0.5 * vis.gust * vis.gustDir));
   if (fire) {
     const f = progFire.u; gl.useProgram(progFire.p);
     gl.uniform1f(f.uTime, now); gl.uniform1f(f.uAspect, fboW / fboH);
@@ -3199,22 +3356,19 @@ function frame(nowMs) {
   if (S.scene === "tree") { drawTreeScene(now, dt, vis, lean); return finishFrame(now, dt, vis); }
   let u = progP.u; gl.useProgram(progP.p);
   setCommonUniforms(u, now, vis);
-  gl.uniform1f(u.uPhase, S.scene === "rain" ? V.phase * 4.5 : V.phase); gl.uniform1f(u.uWindPhase, V.wind);
+  SURGE.wind = V.wind + V.gustBase;
+  gl.uniform1f(u.uPhase, S.scene === "rain" ? V.phase * 4.5 : V.phase); gl.uniform1f(u.uWindPhase, SURGE.wind); gl.uniform1f(u.uPhaseK, S.scene === "rain" ? 4.5 : 1);
   gl.uniform1f(u.uSizeVar, S.sizeVar); gl.uniform1f(u.uTurb, S.turb * vis.turbMul); gl.uniform1f(u.uDof, S.dof);
-  gl.uniform1f(u.uPush, vis.push); gl.uniform1f(u.uDensity, vis.density);
+  const wDens = S.scene === "rain" ? vis.rainDens : S.scene === "leaves" ? vis.leafDens : fire ? 1 : vis.snowDens;
+  gl.uniform1f(u.uPush, vis.push); gl.uniform1f(u.uDensity, Math.min(1, vis.density * wDens));
+  if (S.scene === "rain" || S.scene === "leaves") gl.uniform1f(u.uPatchy, 0.8 * (+S.sporadic || 0));
   gl.uniform1f(u.uLean, lean); gl.uniform1f(u.uFireW, S.fireWidth * 0.9);
   gl.bindVertexArray(vao);
   // leaves are solid: drawn "over" (premultiplied alpha) instead of glowing additively like snow and embers
   if (S.scene === "leaves") gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, (fire ? S.emberCount : S.scene === "leaves" ? S.leafCount : S.scene === "rain" ? S.rainCount : S.count) | 0));
-
-  if (now < burstLiveUntil) {
-    u = progB.u; gl.useProgram(progB.p);
-    setCommonUniforms(u, now, vis);
-    gl.uniform1f(u.uBurstSpeed, S.burstSpeed);
-    gl.bindVertexArray(burstVao);
-    gl.drawArrays(gl.POINTS, 0, BURST_MAX);
-  }
+  const baseN = (fire ? S.emberCount : S.scene === "leaves" ? S.leafCount : S.scene === "rain" ? S.rainCount : S.count) | 0;
+  gl.drawArrays(gl.POINTS, 0, Math.min(MAX_PARTICLES, baseN));
+  drawSurge(u, Math.max(baseN, fire ? 600 : 0), 1);
   finishFrame(now, dt, vis);
 }
 function finishFrame(now, dt, vis) {
