@@ -1441,7 +1441,7 @@ void main(){ o = vec4(0.0, 0.0, 0.0, uFade); }`;
 
 // ---------------- Seasons tree: shared camera + wind sway (branches and canopy move together)
 const GLSL_TREE = `
-uniform float uTime, uAspect, uYaw, uPitch, uDist, uFocal, uCamY, uWind, uWindLean, uScale, uSwayT;
+uniform float uTime, uAspect, uYaw, uPitch, uDist, uFocal, uCamY, uWind, uWindLean, uScale, uSwayT, uLift;
 vec3 sway(vec3 p) {
   float h = clamp((p.y + 0.9 * uScale) / (1.7 * uScale), 0.0, 1.6), h2 = h * h;
   float s = sin(uSwayT * 1.1 + p.z * 2.3 + p.x * 0.7) * 0.6 + sin(uSwayT * 2.3 + p.x * 4.1) * 0.3 + sin(uSwayT * 0.43) * 0.5;
@@ -1450,6 +1450,7 @@ vec3 sway(vec3 p) {
   return p;
 }
 vec4 proj(vec3 p) {              // → ndc.xy, view depth, ndc-per-world-unit
+  p.y += uLift;                   // centring lift (world units)
   float cy = cos(uYaw), sy = sin(uYaw);
   vec3 q = vec3(cy * p.x + sy * p.z, p.y - uCamY, -sy * p.x + cy * p.z);
   float cp = cos(uPitch), sp = sin(uPitch);
@@ -1739,6 +1740,7 @@ const FS_WINDOW = `#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform float uAspect, uTime, uFrost, uDrops, uSill, uTrip, uPx;
+uniform float uMullX;            // mullion position from JS (keeps the tree's pane clear); 0 = default
 uniform vec3 uRoom, uOut;
 out vec4 o;
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -1747,16 +1749,19 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 void main() {
   vec2 p = vec2((vUv.x - 0.5) * uAspect, vUv.y - 0.5) * 2.0;           // height units: x ±aspect, y ±1
   float A = uAspect, F = 0.055, FB = 0.11, mx = A * 0.40, mw = 0.016, my = 0.42, mh = 0.014;
+  mx = uMullX > 0.0 ? uMullX : mx;                                      // huge → one big pane, no bars
   // distance into the glass (>0) or into the wood (<0)
   float dOut = min(min(p.x + A - F, A - F - p.x), min(p.y + 1.0 - FB, 1.0 - F - p.y));
-  float dBars = min(abs(abs(p.x) - mx) - mw, abs(p.y - my) - mh);
+  float dBars = min(abs(abs(p.x) - mx) - mw, abs(p.x) > mx ? abs(p.y - my) - mh : 1e3);   // transom only across the side panes: the tree's centre pane stays clear
   float d = min(dOut, dBars);
   float aa = uPx * 1.5;
   float wood = 1.0 - smoothstep(-aa, aa, d);
   // which pane, and how far above its bottom ledge (for snow drifts)
-  float paneBottom = p.y > my ? my + mh : -1.0 + FB;
+  bool upper = p.y > my && abs(p.x) > mx;
+  float paneBottom = upper ? my + mh : -1.0 + FB;
   float above = p.y - paneBottom;
   float edgeX = min(abs(p.x - (abs(p.x) > mx ? sign(p.x) * (A - F) : sign(p.x) * (mx - mw))), abs(p.x - (abs(p.x) > mx ? sign(p.x) * (mx + mw) : -sign(p.x) * (mx - mw))));
+  edgeX = min(edgeX, A - F - abs(p.x));
   vec3 col = vec3(0.0); float a = 0.0;
   if (wood > 0.0) {
     // which member: the bars run through each other, the sill runs full width, the top corners are mitred
@@ -1800,7 +1805,7 @@ void main() {
   float glass = 1.0 - wood;
   if (glass > 0.0) {
     // snow drifts on each pane's bottom ledge, deeper in the corners
-    float drift = uSill * (0.022 + 0.018 * vn(vec2(p.x * 3.0, 0.0)) + 0.04 * exp(-edgeX * 14.0)) * (p.y > my ? 0.6 : 1.0);
+    float drift = uSill * (0.022 + 0.018 * vn(vec2(p.x * 3.0, 0.0)) + 0.04 * exp(-edgeX * 14.0)) * (upper ? 0.6 : 1.0);
     float snow = smoothstep(drift + aa * 2.0, drift - aa * 2.0, above) * step(0.0005, uSill);
     vec3 sc = mix(uOut * 1.15, vec3(1.0), 0.35) * (0.85 + 0.15 * vn(p * 60.0)) + step(0.985, h21(floor(p * 400.0))) * 0.4;
     // frost: feathery crystals growing in from the edges of each pane as it gets colder
@@ -2125,14 +2130,16 @@ function pineFrame(t, age, snow, yaw, pulse) {
     prev = tc; prevH = w.h; trPrev = tr;
     const live = w.leader ? 1 : sstep(-0.03, 0.05, w.h - prune), hc = Math.min(1, Math.max(0, (w.h - prune) / (1 - prune)));
     // crown outline: a young cone → the rounded, flat-topped crown of an old ponderosa
-    const prof = mix(0.1 + 0.9 * Math.pow(1 - w.h, 0.9), 0.5 + 0.5 * Math.sin(Math.PI * (0.22 + 0.68 * hc)), old);
+    // crown outline: a cone tapering to a sharp point; as it ages the cone starts higher up the cleared trunk
+    const cone = x => 0.04 + 0.96 * Math.pow(Math.max(0, 1 - x), 1.2);
+    const prof = mix(cone(w.h), cone(hc), old);
     for (let j = 0; j < w.br.length; j++) {
       const b = w.br[j];
       let L, el, bend, tip;
-      if (w.leader) { L = H * (0.1 - 0.05 * old) * ew; el = 1.5; bend = 0; tip = 0; }
+      if (w.leader) { L = H * 0.15 * ew; el = 1.52; bend = 0; tip = 0; }                // a tall leader makes the spire
       else {
-        L = Lmax * prof * b.len * mix(0.18, 1, live) * (1 + 0.15 * D) * ew;
-        el = mix(0.42, 0.02 - 0.3 * (1 - hc), old) + b.elev;               // young limbs sweep up, old ones level out and the lowest sag
+        L = Lmax * prof * (1 + (b.len - 0.9) * 0.55) * mix(0.18, 1, live) * (1 + 0.15 * D) * ew;   // less ragged, so the cone reads
+        el = mix(0.42, 0.02 - 0.3 * (1 - hc), old) + b.elev + 0.35 * hc * hc;   // young limbs sweep up, old ones level out and the lowest sag; the top ones point up
         el = mix(el, 0.06 * Math.sin(t * 0.3 + w.ph), D * 0.6);               // dream: tiers flatten into floating discs
         bend = (0.2 + 0.25 * old + 0.7 * snow * (0.5 + 0.5 * hc)) * b.bend * (1 - 0.5 * D);   // snow load bows them down
         tip = b.tip * (0.4 + 0.6 * old) * (1 - 0.6 * snow);                   // ponderosa limb tips turn back up
@@ -2159,7 +2166,7 @@ function pineFrame(t, age, snow, yaw, pulse) {
       // needle tufts on this limb and its twigs
       for (; ti < P.tufts.length && P.tufts[ti].w === i && P.tufts[ti].b === j; ti++) {
         const f = P.tufts[ti], host = f.tw < 0 ? hostAt(nodes, f.s) : hostAt(tw[f.tw], f.s);
-        const cr = 0.05 * H / 1.2 * f.spread * mix(0.6, 1, live) * (1 + 0.6 * D) * (1 + (pulse - 1) * 0.4);
+        const cr = 0.05 * H / 1.2 * f.spread * mix(0.6, 1, live) * (1 + 0.6 * D) * (1 + (pulse - 1) * 0.4) * (1 - 0.6 * w.h * w.h);   // tufts slimmer toward the tip
         const sw = D * t * 0.25 * (f.rnd[0] - 0.5) * 2, cs = Math.cos(sw), ss = Math.sin(sw);   // dream: tufts swirl loose
         const jx = f.j[0] * cs - f.j[2] * ss, jz = f.j[0] * ss + f.j[2] * cs, jy = f.j[1] * (1 - 0.3 * snow) - 0.25 * snow;
         const pos = [host[0] + jx * cr, host[1] + jy * cr, host[2] + jz * cr];
@@ -2177,6 +2184,31 @@ function pineFrame(t, age, snow, yaw, pulse) {
   gl.bufferSubData(gl.ARRAY_BUFFER, (P.maxSeg + P.maxRoot) * 40, br, (P.maxSeg + P.maxRoot) * 10, nt * 10);
   gl.bindBuffer(gl.ARRAY_BUFFER, TREE.canBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cn);
   return { H, y0, D, m };
+}
+
+// keep the tree in the middle of the viewport and clear of the window's bars, frame and sill: measure its on-screen
+// bounds each frame (wind sway aside) and ease a fit scale and a vertical lift toward their targets
+const FIT = { k: 1, lift: 0, init: false };
+function windowLayout(A) {        // mirrors FS_WINDOW's frame sizes (F, FB, mw); mx < 0 → one big pane, no bars
+  const F = 0.055, FB = 0.11, mw = 0.016, want = Math.max(A * 0.40, 0.74);
+  const mx = want < A - F - 0.2 ? want : -1;
+  return { mx, halfW: (mx > 0 ? mx - mw : A - F) - 0.07, halfH: Math.min(1 - F, 1 - FB) - 0.05 };
+}
+function treeBounds(sc, lift, yaw, pitch, dist, focal, camY, leafPx, leafFol) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), P = TREE.def, br = TREE.br, cn = TREE.can;
+  let xm = 0, yb = 1e9, yt = -1e9;
+  const add = (x, y, z, rw, rn) => {             // rw: radius in world units (scaled), rn: radius per unit ndc-scale (dabs)
+    x *= sc; y = y * sc + lift; z *= sc;
+    const qx = cy * x + sy * z, qy = y - camY, qz = -sy * x + cy * z, py = cp * qy - sp * qz, s = focal / (sp * qy + cp * qz + dist), r = (rw * sc + rn) * s;
+    xm = Math.max(xm, Math.abs(qx * s) + r); yb = Math.min(yb, py * s - r); yt = Math.max(yt, py * s + r);
+  };
+  const segs = (off, n) => { for (let i = 0; i < n; i++) { const o = (off + i) * 10; add(br[o], br[o + 1], br[o + 2], br[o + 3], 0); add(br[o + 4], br[o + 5], br[o + 6], br[o + 7], 0); } };
+  segs(0, TREE.nSeg); segs(P.maxSeg, TREE.nRoot); segs(P.maxSeg + P.maxRoot, TREE.nTrunk);
+  const pts = (a, b) => { for (let i = a; i < b; i++) { const o = i * 12;
+    if (cn[o + 10] < 0.05 || (cn[o + 8] > 1.5 && cn[o + 4] > leafFol)) continue;   // gone, or a leaf that has fallen
+    add(cn[o], cn[o + 1], cn[o + 2], 0, leafPx * cn[o + 3] * 0.8); } };
+  pts(0, P.rock.length); pts(TREE.nStone, TREE.nBack); pts(TREE.nFront, TREE.nPts);     // the orbiting pebbles may stray
+  return { xm, yb, yt };
 }
 
 /* ---------- season timeline: sun → wind & leaves → rain → snow → deep winter ---------- */
@@ -3316,6 +3348,15 @@ function drawTreeScene(now, dt, vis, lean) {
   const groundY = 0.5 + 0.5 * ((-0.9 * scale - camY) * focal / dist), horizon = Math.min(0.62, groundY + 0.07);
   const mix3 = (a, b, f) => a.map((v, i) => v + (b[i] - v) * f);
   const pose = pineFrame(now, SEA.age, Math.min(1, sea.cover), yaw, pulse);
+  const WL = windowLayout(asp), leafPx = 0.026 * Math.max(0.7, S.treeLeaves) * Math.sqrt(pulse);
+  const tb = treeBounds(scale * FIT.k, FIT.lift, yaw, pitch, dist, focal, camY, leafPx, sea.foliage * Math.min(1, S.treeLeaves));
+  if (tb.yt > tb.yb) {
+    const ratio = Math.min(WL.halfW / Math.max(1e-3, tb.xm), 2 * WL.halfH / Math.max(1e-3, tb.yt - tb.yb));
+    const kT = Math.min(1, Math.max(0.3, FIT.k * ratio)), lT = FIT.lift - (tb.yt + tb.yb) / 2 * dist / focal;   // centre → viewport middle
+    const fk = FIT.init ? 1 - Math.exp(-dt / 1.2) : 1; FIT.init = true;
+    FIT.k += (kT - FIT.k) * fk; FIT.lift += (lT - FIT.lift) * fk;
+  }
+  const tScale = scale * FIT.k;
   const L = sea.light.map(v => v * (0.92 + 0.12 * bright));
 
   // 1. sky & ground. With trails off it is opaque; with trails it blends over the previous frame so
@@ -3333,7 +3374,7 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform3fv(u.uFogCol, sea.fogc); gl.uniform3fv(u.uSunCol, mix3([1.0, 0.78, 0.45], [0.95, 0.95, 1.0], sea.cover));
   gl.uniform2f(u.uSunPos, 0.24, horizon + 0.34 - 0.12 * tlProgress());
   // the floating tree's soft shadow on the meadow: offset away from the sun, fainter when it is overcast or the tree drifts up
-  gl.uniform3f(u.uShadow, 0.06 * sea.sun * scale, 0.45 * (0.35 + 0.65 * sea.sun) * (1 - 0.3 * pose.D) * (1 - 2 * (pose.y0 + 0.47)), 0.2 * scale);
+  gl.uniform3f(u.uShadow, 0.06 * sea.sun * tScale, 0.45 * (0.35 + 0.65 * sea.sun) * (1 - 0.3 * pose.D) * Math.min(1.2, Math.max(0.15, 1 - 1.5 * ((pose.y0 + 0.47) * tScale + FIT.lift))), 0.2 * tScale);
   if (u["uBands[0]"]) gl.uniform1fv(u["uBands[0]"], sea.bands);
   // samplers always point at units 1–3 (never unit 0, which may hold the frame being drawn into)
   gl.uniform1f(u.uDemOn, DEM.ready ? 1 : 0);
@@ -3351,7 +3392,7 @@ function drawTreeScene(now, dt, vis, lean) {
   const cam = u => {
     gl.uniform1f(u.uTime, now); gl.uniform1f(u.uAspect, asp); gl.uniform1f(u.uYaw, yaw);
     gl.uniform1f(u.uPitch, pitch); gl.uniform1f(u.uDist, dist); gl.uniform1f(u.uFocal, focal); gl.uniform1f(u.uCamY, camY);
-    gl.uniform1f(u.uWind, windEff); gl.uniform1f(u.uWindLean, windEff * wdir * 0.8); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uSwayT, SEA.swayT);
+    gl.uniform1f(u.uWind, windEff); gl.uniform1f(u.uWindLean, windEff * wdir * 0.8); gl.uniform1f(u.uScale, tScale); gl.uniform1f(u.uSwayT, SEA.swayT); gl.uniform1f(u.uLift, FIT.lift);
   };
   // 2–3. the tree, painter's order (no depth buffer): roots, tufts behind the trunk, trunk, island, limbs, tufts in front
   const brown = sea.brown, leafCols = TREE_LEAF_COLS.map(c => mix3(c, [0.36, 0.22, 0.10], Math.max(0, brown - 0.5) * 0.9));
@@ -3368,7 +3409,7 @@ function drawTreeScene(now, dt, vis, lean) {
   gl.uniform1f(uC.uFol, Math.min(1, 0.15 + 0.85 * S.treeLeaves)); gl.uniform1f(uC.uBrown, brown);
   gl.uniform1f(uC.uLeafFol, sea.foliage * Math.min(1, S.treeLeaves)); if (uC["uTreeCols[0]"]) gl.uniform3fv(uC["uTreeCols[0]"], leafCols.flat());
   gl.uniform1f(uC.uSnow, Math.min(1, sea.cover)); gl.uniform1f(uC.uTrip, trip); gl.uniform3fv(uC.uSnowCol, snowCol);
-  gl.uniform1f(uC.uLeafPx, 0.026 * Math.max(0.7, S.treeLeaves) * Math.sqrt(pulse)); gl.uniform1f(uC.uResY, fboH); gl.uniform1f(uC.uMaxPoint, MAX_POINT);
+  gl.uniform1f(uC.uLeafPx, leafPx); gl.uniform1f(uC.uResY, fboH); gl.uniform1f(uC.uMaxPoint, MAX_POINT);
   gl.uniform1f(uC.uFogAmt, sea.fog); gl.uniform3fv(uC.uLight, L); gl.uniform3fv(uC.uFogCol, sea.fogc);
   gl.uniform1f(uC.uDream, dream);
   gl.bindVertexArray(TREE.canVao); gl.drawArrays(gl.POINTS, TREE.nStone, TREE.nBack - TREE.nStone);   // tufts & leaves behind the trunk
@@ -3434,6 +3475,7 @@ function drawTreeScene(now, dt, vis, lean) {
   // 6. the window we're looking through
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   u = progWin.u; gl.useProgram(progWin.p);
+  gl.uniform1f(u.uMullX, WL.mx > 0 ? WL.mx : 1e3);
   gl.uniform1f(u.uAspect, asp); gl.uniform1f(u.uTime, now); gl.uniform1f(u.uPx, 2 / fboH);
   gl.uniform1f(u.uFrost, sstep(3, -10, sea.temp ?? 10) * (0.85 + 0.15 * trip));
   gl.uniform1f(u.uDrops, Math.min(1, sea.rain * 1.3)); gl.uniform1f(u.uSill, Math.min(1, sea.cover)); gl.uniform1f(u.uTrip, trip);
