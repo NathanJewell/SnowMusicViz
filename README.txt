@@ -32,7 +32,9 @@ Seasons tree (🌳):
   (aurora, stars, iridescent frost and snow, stronger music reaction).
   The transition bar scrubs the timeline; the status bar shows time through the period and the
   valley temperature.
-  The pine's shape changes over the period: a young upswept cone grows tall, sheds its lower limbs and
+  It starts as a golden broadleaf: as it drops its leaves its twigs pull in, and in the autumn rain its
+  bare limbs fold up into the trunk while a pine sprouts whorl by whorl, all pine by first snow.
+  The pine's shape keeps changing over the period: a young upswept cone grows tall, sheds its lower limbs and
   flattens into an old-growth crown, bows under snow, then breaks into slowly counter-rotating floating
-  tiers and trunk drums in the dreamlike end. "Tree shape" picks the seed; "Needle fullness" thins it. A wandering temperature decides rain vs snow and builds or melts the snow on
+  tiers and trunk drums in the dreamlike end. "Tree shape" picks the seed; "Canopy fullness" thins it. A wandering temperature decides rain vs snow and builds or melts the snow on
   the ground, the branches and the mountains (about 12 °C colder at the summits).
