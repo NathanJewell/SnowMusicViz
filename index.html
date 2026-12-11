@@ -293,6 +293,7 @@ const SOURCES = [
   ["bandA","Custom band A"], ["bandB","Custom band B"], ["tone","Tone brightness"], ["change","Spectral change"],
   ["noise","Noisiness"], ["pitch","Pitch / note"], ["build","Energy rising"],
   ["bassP","Bass punch"], ["midP","Mid punch"], ["trebP","Treble punch"],
+  ["kickIn","Kick approaching (lookahead)"], ["dropIn","Drop approaching (lookahead)"],
 ];
 const CIRCULAR_SOURCES = new Set(["pitch"]);     // wraps around (C → B → C); never auto-scaled
 const EVENT_SOURCES = new Set(["beat","kick","bassHit","snare","hat","bar","drop"]);
@@ -426,6 +427,16 @@ const SCHEMA = [
     { k:"beatGate",  label:"Pause beat when drums drop out", type:"check", def:true },
     { k:"beatHold",  label:"Pause after (no drums for)", type:"range", min:1, max:8, step:0.5, def:2, fmt:v=>v+(v==1?" bar":" bars") },
     { k:"bpm",       label:"Auto-pulse BPM", type:"range", min:0,   max:180, step:1,    def:0, fmt:v=>v?v:"off" },
+  ]},
+  { group:"Lookahead (🔊 System audio)", open:false, bucket:"src",
+    note:"For 🔊 System audio through snowfall_server.py only. The music is analysed this far ahead of what you hear: the server holds this computer's sound back by the window, and every display shows the analysis with the same delay — so beats, hits and drops are placed knowing what comes next.", items:[
+    { k:"laOn",   label:"Lookahead",                       type:"check", def:false },
+    { k:"laWin",  label:"Lookahead window",                type:"range", min:2, max:10, step:0.5, def:4, fmt:v=>v+" s" },
+    { k:"laSpk",  label:"Hold this computer's sound back to match", type:"check", def:true },
+    { k:"laTrim", label:"Sync trim (pictures later +)",    type:"range", min:-250, max:250, step:5, def:0, fmt:v=>(v>0?"+":"")+v+" ms" },
+    { k:"laBeat", label:"Beat grid fitted to the whole window", type:"check", def:true },
+    { k:"laHits", label:"Hit pulses last until the next hit", type:"check", def:true },
+    { k:"laSec",  label:"Drops & breakdowns on cue",       type:"check", def:true },
   ]},
   { group:"Custom frequency bands", open:false, bucket:"src", items:[
     { k:"bandAPos",  label:"Band A centre",  type:"range", min:0, max:1, step:0.001, def:0.16, fmt:v=>hzLabel(posToHz(v)) },
@@ -954,7 +965,8 @@ function rcAction(a, v) {
 // feeder → everyone: meters, stats and status 10×/s
 function rcTelemetry() {
   const spec = [];
-  if (A.active && A.fdata) for (let i = 0; i < 72; i++) { const idx = Math.max(1, binOf(30 * Math.pow(16000 / 30, i / 72))); spec.push(Math.round(clamp01((A.fdata[idx] + 100) / 70) * 100)); }
+  const fd = laSpec();
+  if (A.active && fd) for (let i = 0; i < 72; i++) { const idx = Math.max(1, binOf(30 * Math.pow(16000 / 30, i / 72))); spec.push(Math.round(clamp01((fd[idx] + 100) / 70) * 100)); }
   const stats = {}; document.querySelectorAll("#stats b").forEach(b => stats[b.id] = b.textContent);
   rcSend({ t: "tele", src: SOURCE, spec, stats,
     dots: [...$("beatDots").children].map(d => d.className === "on" ? 1 : 0), status: $("status").textContent, err: $("status").classList.contains("err"),
@@ -3841,7 +3853,7 @@ function drawLeds(o) {          // o: { mb, glow, body } for the 📟 scene (def
    (controller/lib/SnowCore) the way the device does. This page only draws them — and, when it is the page hearing
    the music, uploads that audio (22.05 kHz mono, as the device's mic delivers it) while a display shows the scene.
    ============================================================ */
-const CTL = { frame: null, n: 0, at: -1e9, stat: null, statAt: -1e9, tap: null, tapBusy: false, tapping: false, infoT: 0 };
+const CTL = { frame: null, n: 0, at: -1e9, stat: null, statAt: -1e9, tap: null, tapBusy: false, tapping: false, infoT: 0, q: [] };
 function onCtlFrame(buf) {
   if (!(buf instanceof ArrayBuffer) || buf.byteLength < 6) return;
   const d = new DataView(buf);
@@ -3883,6 +3895,13 @@ function ctlTapTick() {
   const want = RC.server && isFeeder() && A.active && !!A.ctx && performance.now() - CTL.statAt < 2000 && !!(RC.info && RC.info.ctlsim && RC.info.ctlsim.ok);
   CTL.tapping = want;
   if (want && !CTL.tap && !CTL.tapBusy && A.ctx.audioWorklet) ctlTapStart();
+  // lookahead: the device's mic would hear the held-back speakers, so its audio goes up the same delay later
+  const due = performance.now() - (laActive() ? LA.D * 1000 : 0), ws = RC.ws;
+  while (CTL.q.length && CTL.q[0].t <= due) {
+    const c = CTL.q.shift();
+    if (CTL.tapping && ws && ws.readyState === 1 && ws.bufferedAmount <= 200000) try { ws.send(c.b); } catch (err) {}
+  }
+  if (!want) CTL.q.length = 0;
 }
 async function ctlTapStart() {
   CTL.tapBusy = true;
@@ -3895,11 +3914,11 @@ async function ctlTapStart() {
     const mute = ctx.createGain(); mute.gain.value = 0;
     A.analyser.connect(lp1); lp1.connect(lp2).connect(node).connect(mute).connect(ctx.destination);   // pulled, never heard
     node.port.onmessage = e => {
-      const ws = RC.ws;
-      if (!CTL.tapping || !ws || ws.readyState !== 1 || ws.bufferedAmount > 200000) return;
+      if (!CTL.tapping) return;
       const f = e.data, out = new Uint8Array(4 + f.byteLength);
       out.set([80, 67, 77, 49]); out.set(new Uint8Array(f.buffer, f.byteOffset, f.byteLength), 4);   // "PCM1" + float32 LE
-      try { ws.send(out); } catch (err) {}
+      CTL.q.push({ t: performance.now(), b: out });         // sent by ctlTapTick (after the lookahead delay, if on)
+      if (!laActive()) ctlTapTick();
     };
     CTL.tap = node;
   } catch (e) { console.warn("controller audio tap:", e); }
@@ -3955,7 +3974,7 @@ const DECAY = { beat:6, kick:8, bassHit:9, snare:7, hat:16, bar:3, drop:1.1 };  
 function newEngine() {
   return {
     live:false, t:0, sr:48000, fft:2048,
-    lv:{ bass:0, mid:0, treble:0, loud:0, bandA:0, bandB:0, tone:0, change:0, noise:0, pitch:0, build:0, bassP:0, midP:0, trebP:0 }, agc:{},
+    lv:{ bass:0, mid:0, treble:0, loud:0, bandA:0, bandB:0, tone:0, change:0, noise:0, pitch:0, build:0, bassP:0, midP:0, trebP:0, kickIn:0, dropIn:0 }, agc:{},
     pf:{}, riseMax:3,
     chroma:new Float32Array(12), note:-1, chMax:0.5, loudHist:[], lastHistT:-1,
     env:{ beat:0, kick:0, bassHit:0, snare:0, hat:0, bar:0, drop:0 }, ioi:{},
@@ -4026,16 +4045,24 @@ function fire(name, strength, now) {
       if (E.bt.vote < -1.8) { E.bt.next += P / 2; E.bt.vote = 0; }
     }
   }
-  E.env[name] = Math.max(E.env[name], strength);
   if ((name === "kick" || name === "snare") && E.bt.tempo) {
     const P = E.bt.period; let sl = -1;
     if (now - E.lastBeat < 0.12) sl = (E.beatIdx - 1 + 4) % 4; else if (E.bt.next - now < 0.12) sl = E.beatIdx % 4;
     if (sl >= 0) E.barAcc[sl] += name === "kick" ? 0.15 * strength : -0.1 * strength;
   }
+  emit(name, strength, now);
+}
+// an event reaches the envelopes, counters and hit history. ioi: the spacing to use for its TTL (lookahead knows
+// the gap to the next hit; 0 = none coming); left out, the median of the last few gaps.
+function emit(name, strength, now, ioi) {
+  E.env[name] = Math.max(E.env[name], strength);
   E.count[name]++; const tl = E.times[name]; tl.push(now); while (tl.length && tl[0] < now - 20) tl.shift();
-  // typical spacing of this source's recent hits (median of the last few gaps within 4 s) → envelope TTL
-  const g = []; for (let i = tl.length - 1; i > 0 && g.length < 7 && tl[i - 1] > now - 4; i--) g.push(tl[i] - tl[i - 1]);
-  if (g.length >= 2) { g.sort((a, b) => a - b); E.ioi[name] = g[g.length >> 1]; }
+  if (ioi !== undefined) E.ioi[name] = ioi;
+  else {     // typical spacing of this source's recent hits (median of the last few gaps within 4 s) → envelope TTL
+    const g = []; for (let i = tl.length - 1; i > 0 && g.length < 7 && tl[i - 1] > now - 4; i--) g.push(tl[i] - tl[i - 1]);
+    if (g.length >= 2) { g.sort((a, b) => a - b); E.ioi[name] = g[g.length >> 1]; }
+  }
+  if (E === LA.an) return laRecord(name, strength, now);       // analysed ahead of the picture: shown later
   if (window.__onEvent) window.__onEvent(name, now, strength);
 }
 // spacing of a source's hits while it is still active (0 once it has been quiet for a few of its own periods)
@@ -4197,7 +4224,7 @@ function onBeat(now, strength, silent) {
 
 // one analysis step: d = Float32Array of dB per FFT bin
 function processSpectrum(d, now, dt) {
-  E.t = now;
+  E.t = now; E.dt = dt;
   decayEnvelopes(dt, now);
 
   // --- band energies & levels
@@ -4452,7 +4479,7 @@ function ensureCtx() {
   }
   if (A.ctx.state === "suspended") A.ctx.resume();
 }
-function resetEngine() { E = newEngine(); if (A.ctx) { E.sr = A.ctx.sampleRate; E.fft = A.analyser.fftSize; } }
+function resetEngine() { E = newEngine(); laReset(); if (A.ctx) { E.sr = A.ctx.sampleRate; E.fft = A.analyser.fftSize; } }
 function stopAudio() {
   if (A.src) { try { A.src.disconnect(); } catch(e){} A.src = null; }
   if (A.stream) { A.stream.getTracks().forEach(t => t.stop()); A.stream = null; }
@@ -4490,7 +4517,7 @@ async function startMic() {
 const LOOPBACK_WORKLET = `
 class PcmFeed extends AudioWorkletProcessor {
   constructor() {
-    super(); this.buf = new Float32Array(sampleRate); this.r = 0; this.n = 0;
+    super(); this.buf = new Float32Array(sampleRate); this.r = 0; this.n = 0; this.k = 0;
     this.max = Math.round(sampleRate * 0.08); this.keep = Math.round(sampleRate * 0.02);
     this.port.onmessage = e => { const d = e.data, b = this.buf, L = b.length;
       for (let i = 0; i < d.length; i++) b[(this.r + this.n + i) % L] = d[i];
@@ -4500,6 +4527,7 @@ class PcmFeed extends AudioWorkletProcessor {
   process(_, outs) {
     const o = outs[0][0], b = this.buf, L = b.length;
     for (let i = 0; i < o.length; i++) { if (this.n) { o[i] = b[this.r]; this.r = (this.r + 1) % L; this.n--; } else o[i] = 0; }
+    if (++this.k % 40 === 0) this.port.postMessage(this.n / sampleRate);       // queued seconds (lookahead's input latency)
     return true;
   }
 }
@@ -4536,11 +4564,16 @@ async function startLoopback(info) {
   const mute = A.ctx.createGain(); mute.gain.value = 0;
   node.connect(A.analyser); node.connect(mute).connect(A.ctx.destination);   // keep it pulled; never audible (no echo)
   const abort = new AbortController();
-  A.loop = { node, mute, abort };
-  const res = await fetch("/audio/stream?rate=" + Math.round(A.ctx.sampleRate), { signal: abort.signal, cache: "no-store" });
+  // lookahead: ask the server to hold this computer's sound back by the window (it reroutes the output)
+  const asked = S.laOn && S.laSpk ? +S.laWin : 0, hold = info.lookahead ? asked : 0;
+  const loop = A.loop = { node, mute, abort, asked, hold: 0, q: null, holdErr: asked && !info.lookahead ? "the server needs pactl, parec and pacat" : "" };
+  node.port.onmessage = e => { loop.q = loop.q == null ? e.data : loop.q + (e.data - loop.q) * 0.05; };
+  const res = await fetch("/audio/stream?rate=" + Math.round(A.ctx.sampleRate) + "&hold=" + hold, { signal: abort.signal, cache: "no-store" });
   if (!res.ok || !res.body) throw new Error("the server couldn't start the loopback (" + res.status + ")");
+  loop.hold = +res.headers.get("X-Hold") || 0; loop.holdErr = res.headers.get("X-Hold-Error") || loop.holdErr; loop.started = true;
   A.active = true; $("btnSys").classList.add("on");
-  setStatus("Listening to system audio: " + (info.device || "default output") + " (loopback via the server).");
+  loop.base = "Listening to system audio: " + (info.device || "default output") + " (loopback via the server).";
+  setStatus(loop.base + laStatus(loop));
   const reader = res.body.getReader(); let rest = null;
   (async () => {
     try {
@@ -4643,12 +4676,235 @@ $("fileIn").onchange = e => { const f = e.target.files[0]; if (f) startFile(f); 
 $("devSel").onchange = () => { if (A.active && A.stream && !$("btnSys").classList.contains("on")) startMic(); };
 if (navigator.mediaDevices?.addEventListener) navigator.mediaDevices.addEventListener("devicechange", () => listDevices());
 
+/* ============================================================
+   LOOKAHEAD (🔊 System audio through snowfall_server.py)
+   The server holds this computer's sound back by the window D (2–10 s) and streams it here at once, so the music
+   is analysed D seconds before anyone hears it. Two engines run:
+     LA.an — the normal analysis (processSpectrum) on the live audio: its events and a frame per tick are recorded;
+     E     — what every scene, meter and display shows: the record replayed D seconds later, refined with what the
+             analysis already knows of the following seconds:
+       · exact timing: hits are placed at their onset (the detector confirms them a frame and ~20 ms late)
+       · beat grid (laBeat): tempo and phase fitted to the hits on both sides of the moment on show; beats start
+         with the first drum hit and stop with the last, the downbeat is voted over the whole window
+       · hit pulses (laHits): each hit's envelope lasts until the next hit of its kind (its spacing is known)
+       · drops & breakdowns (laSec): a drop lands on the kick where the energy jumps, a breakdown starts right
+         after the last kick of a long gap, "Energy rising" climbs to the drop
+       · new sources "Kick approaching" / "Drop approaching": ramps that rise ahead of the next kick / drop
+   Everything a display gets (feat, tele) comes from E, so all of them are on the same delay as the speakers.
+   ============================================================ */
+const LA = { an:null, ev:[], pi:0, fr:[], pool:[], D:4, tp:null, spec:null, grid:null, fitT:-9, lastBeatT:-99, lastKickT:-99,
+  pruneT:-9, offline:false, was:false };
+const LA_ONSET = 0.014;          // a hit's flux peaks ~14 ms after its onset (2048-sample window; measured on synthetic hits)
+const LA_HITS = new Set(["kick", "bassHit", "snare", "hat", "drop"]);
+function laActive() { return LA.offline || !!(S.laOn && A.loop && (A.loop.hold > 0 || !S.laSpk)); }
+function laReset() {
+  for (const f of LA.fr) LA.pool.push(f.spec);
+  Object.assign(LA, { an:null, ev:[], pi:0, fr:[], tp:null, spec:null, grid:null, fitT:-9, lastBeatT:-99, lastKickT:-99, pruneT:-9 });
+}
+const laSpec = () => laActive() ? LA.spec : A.fdata;          // the spectrum on show
+// how long the audio took from the server's capture to the analyser: the server's read chunk (~21 ms at 48 kHz)
+// + the worklet's jitter queue (measured) + half a 10 ms tick. The speakers are held back from the capture, so the
+// pictures are held back that much less.
+const laInLat = () => 0.025 + (A.loop && A.loop.q != null ? A.loop.q : 0.04);
+// emit() while E is the analysis engine: keep the event, at its real time
+function laRecord(name, s, now) {
+  let t = now;
+  if (LA_HITS.has(name)) t = now - (E.dt || 0.01) - LA_ONSET;                      // peak-picked one frame late
+  else if (E.bt.tempo && E.bt.next && now >= E.bt.next && now - E.bt.next < 0.05) t = E.bt.next;   // beat clock tick
+  if (name === "drop") t = laDropOnset(t);
+  const ev = LA.ev; let i = ev.length;
+  while (i > LA.pi && ev[i - 1].t > t) i--;
+  ev.splice(i, 0, { n: name, t, s });
+}
+// a drop found by the loudness surge is confirmed up to a second late: move it to the kick where the energy jumped
+function laDropOnset(t) {
+  const mean = (a, b) => { let s = 0, n = 0; for (const f of LA.fr) if (f.t >= a && f.t <= b) { s += f.all; n++; } return n ? s / n : -140; };
+  let best = t, bj = 3;
+  for (const e of LA.ev) {
+    if (e.n !== "kick" || e.t < t - 1.2 || e.t > t + 0.001) continue;
+    const j = mean(e.t, e.t + 0.15) - mean(e.t - 0.45, e.t - 0.05);
+    if (j > bj) { bj = j; best = e.t; }
+  }
+  return best;
+}
+// one analysis step on the live audio, then the picture D seconds behind it. pnow: this clock at the moment on show
+function laStep(d, now, dt, pnow) {
+  const P = E;
+  if (!LA.an) LA.an = newEngine();
+  LA.an.sr = P.sr; LA.an.fft = P.fft; LA.an.live = true;
+  E = LA.an;
+  try {
+    processSpectrum(d, now, dt);
+    const spec = LA.pool.pop() || new Float32Array(d.length); spec.set(d);
+    LA.fr.push({ t: now, lv: { ...E.lv }, all: E.raw.all, loudS: E.loudS, loudL: E.loudL, centroid: E.centroid, note: E.note,
+      agc: E.agc.all ? E.agc.all.refSm : null, sec: E.section, tempo: E.bt.tempo || 0, bp: E.beatPresent, bi: E.beatIdx, di: E.downIdx,
+      aud: E.loudPk > -85, spec });
+  } finally { E = P; }
+  if (!LA.offline) LA.D = +S.laWin + (+S.laTrim || 0) / 1000 - laInLat();
+  laPresent(now - LA.D, pnow ?? now, dt);
+}
+// tempo & phase from the hits within ±3 s of the moment on show (the past and what is already analysed of the future),
+// starting from the analysis's own tempo; and the downbeat from the kicks / snares over the whole window
+function laFit(tp, f0) {
+  const B = LA.an.bt, P0 = B.tempo || 0;
+  if (!P0) { LA.grid = null; return; }
+  const hi = Math.min(tp + 3, LA.an.t - 0.05), hs = [];
+  for (const e of LA.ev) {
+    if (e.t < tp - 3 || e.t > hi) continue;
+    const w = e.n === "kick" || e.n === "snare" ? 1 : e.n === "bassHit" ? 0.4 : 0;
+    if (w) hs.push(e.t - tp, w * (0.5 + 0.5 * e.s) * Math.exp(-Math.abs(e.t - tp) / 1.5));   // nearer hits count more
+  }
+  const prev = LA.grid;
+  if (hs.length < 8) {             // too few hits to fit: keep the grid, or take the analysis's own beat clock
+    if (!prev || Math.abs(prev.P - P0) / P0 > 0.03) { const ph = ((B.next - tp) % P0 + P0) % P0; LA.grid = { P: P0, t0: tp + ph }; }
+    return;
+  }
+  // tempo candidates: what the analysis believed at the moment on show, and what it believes now (D s later) —
+  // across a tempo change they differ, and the hits around the moment decide
+  const cands = [P0]; if (f0 && Math.abs(f0 - P0) / P0 > 0.02) cands.push(f0);
+  const tol = 0.04, prevPh = prev ? ((prev.t0 - tp) % prev.P + prev.P) % prev.P : 0;
+  let best = -1, bP = P0, bph = 0;
+  for (const Pc of cands) for (let f = -6; f <= 6; f++) {
+    const P = Pc * (1 + f * 0.0025);
+    for (let ph = 0; ph < P; ph += 0.006) {
+      let sc = 0;
+      for (let i = 0; i < hs.length; i += 2) {
+        const u = ((hs[i] - ph) % P + P) % P, d = Math.min(u, P - u);
+        if (d < tol) sc += hs[i + 1] * (1 - d / tol);
+        else { const dh = Math.abs(d - P / 2); if (dh < tol) sc += 0.35 * hs[i + 1] * (1 - dh / tol); }   // off-beats count a little
+      }
+      sc *= 1 - 4 * Math.abs(f * 0.0025);                                                 // prefer the analysed tempo
+      if (prev && Math.abs(prev.P - P) / P < 0.03) { const dp = Math.abs(((ph - prevPh) % P + 1.5 * P) % P - 0.5 * P); if (dp < 0.03) sc *= 1.1; }   // and continuity
+      if (sc > best) { best = sc; bP = P; bph = ph; }
+    }
+  }
+  let se = 0, sw = 0;               // centre the grid on the hits that sit on it
+  for (let i = 0; i < hs.length; i += 2) { const u = ((hs[i] - bph) % bP + 1.5 * bP) % bP - 0.5 * bP; if (Math.abs(u) < tol) { se += u * hs[i + 1]; sw += hs[i + 1]; } }
+  LA.grid = { P: bP, t0: tp + bph + (sw ? se / sw : 0) };
+  if (LA.lastBeatT > tp - 2 * bP) {
+    const sc = [0, 0, 0, 0], ref = LA.lastBeatT, base = E.beatIdx - 1;
+    for (const e of LA.ev) {
+      if ((e.n !== "kick" && e.n !== "snare") || e.t < tp - 8) continue;
+      const m = Math.round((e.t - ref) / bP);
+      if (Math.abs(e.t - ref - m * bP) > 0.06) continue;
+      sc[(((base + m) % 4) + 4) % 4] += e.n === "kick" ? e.s : -0.7 * e.s;
+    }
+    let mx = 0; for (let i = 1; i < 4; i++) if (sc[i] > sc[mx]) mx = i;
+    // sticky: a steady four-on-the-floor gives beats 1 and 3 the same score; only clearly better evidence moves it
+    const cur = sc[E.downIdx];
+    if (sc[mx] - cur > 0.5 + 0.35 * (Math.abs(sc[mx]) + Math.abs(cur)) / 2) E.downIdx = mx;
+  }
+}
+// drums on the grid on both sides of beat g: before it within the "pause after" hold, and from it on within the window
+function laDrums(g, P) {
+  const H = Math.max(4 * P * (S.beatHold || 2), 2.5), Hf = Math.min(H, LA.D - 0.1), q = P / 4, tol = Math.min(0.06, q * 0.4), t0 = LA.grid.t0;
+  let before = false, after = false, s = 0;
+  for (const e of LA.ev) {
+    if ((e.n !== "kick" && e.n !== "snare" && e.n !== "hat") || e.s < 0.12 || e.t < g - H || e.t > g + Hf) continue;
+    const u = ((e.t - t0) % q + 1.5 * q) % q - 0.5 * q;
+    if (Math.abs(u) > tol) continue;
+    if (e.t <= g + 0.07) before = true;
+    if (e.t >= g - 0.07) after = true;
+    if (Math.abs(e.t - g) < 0.05 && e.n !== "hat") s = Math.max(s, e.s);
+  }
+  return before && after ? clamp01(0.55 + 0.45 * Math.max(s, 0.4)) : 0;
+}
+function laPresent(tp, pnow, dt) {
+  const off = pnow - tp, fr = LA.fr, ev = LA.ev;
+  LA.tp = tp;
+  while (fr.length > 1 && fr[1].t <= tp - 0.5) LA.pool.push(fr.shift().spec);
+  let i = 0; while (i < fr.length && fr[i].t <= tp) i++;
+  const f = i ? fr[i - 1] : null;
+  decayEnvelopes(dt, pnow);
+  E.live = !!f;
+  if (!f) { for (const k in E.lv) E.lv[k] *= Math.exp(-dt * 2); E.raw = { all: -140 }; LA.spec = null; return; }   // the first D seconds: nothing heard yet either
+  Object.assign(E.lv, f.lv);
+  E.raw = { all: f.all }; E.loudS = f.loudS; E.loudL = f.loudL; E.centroid = f.centroid; E.note = f.note;
+  E.agc = f.agc == null ? {} : { all: { refSm: f.agc } }; LA.spec = f.spec;
+  if (S.laBeat && tp - LA.fitT >= 0.1) { LA.fitT = tp; laFit(tp, f.tempo); }
+  const G = S.laBeat && LA.grid;
+  // recorded events up to the moment on show
+  while (LA.pi < ev.length && ev[LA.pi].t <= tp) {
+    const e = ev[LA.pi++];
+    if (tp - e.t > 0.25 || (G && (e.n === "beat" || e.n === "bar"))) continue;    // window shortened: skip, don't burst
+    let ioi;
+    if (S.laHits) {
+      for (let j = LA.pi; j < ev.length && ev[j].t - e.t <= 4; j++) if (ev[j].n === e.n) { ioi = ev[j].t - e.t; break; }
+      if (ioi === undefined && LA.an.t - e.t >= 4) ioi = 0;                       // none for 4 s: a lone hit
+    }
+    emit(e.n, e.s, e.t + off, ioi);
+    if (e.n === "kick") LA.lastKickT = e.t;
+    if (e.n === "drop") { E.lastDrop = e.t + off; LA.dropT = e.t; }
+    if (e.n === "beat") E.lastBeat = e.t + off;
+  }
+  if (G) {
+    const P = G.P;
+    E.bt.tempo = E.bt.period = P;
+    const from = LA.lastBeatT > tp - 2 * P ? LA.lastBeatT + 0.5 * P : tp - 0.03;
+    const g = G.t0 + Math.ceil((from - G.t0) / P) * P;
+    if (g <= tp) {
+      LA.lastBeatT = g;
+      const s = S.beatGate ? laDrums(g, P) : 0.8, was = E.beatPresent;
+      E.beatPresent = s > 0 && f.aud;
+      if (E.beatPresent) {
+        const slot = E.beatIdx % 4;
+        // drums coming back after a pause, or a drop, almost always start a bar: anchor the downbeat there
+        if ((!was && S.beatGate) || Math.abs(g - (LA.dropT ?? -99)) < 0.08) E.downIdx = slot;
+        emit("beat", s, g + off, P); E.lastBeat = g + off;
+        if (slot === E.downIdx) emit("bar", Math.max(0.6, s), g + off, 4 * P);
+      }
+      E.beatIdx++;
+    }
+  } else { E.bt.tempo = E.bt.period = f.tempo; E.beatPresent = f.bp; E.beatIdx = f.bi; E.downIdx = f.di; }
+  // what is coming: the next kick and drop
+  let nk = null, nd = null;
+  for (let j = LA.pi; j < ev.length && (nk == null || nd == null); j++) { const x = ev[j]; if (x.n === "kick" && nk == null) nk = x.t; else if (x.n === "drop" && nd == null) nd = x.t; }
+  const wk = Math.min(0.3, 0.6 * (E.ioi.kick || 0.5)), R = Math.min(8, LA.D);
+  E.lv.kickIn = nk != null ? Math.pow(clamp01(1 - (nk - tp) / wk), 2) : 0;
+  E.lv.dropIn = nd != null ? Math.pow(clamp01(1 - (nd - tp) / R), 2) : 0;
+  if (S.laSec) {
+    E.lv.build = Math.max(E.lv.build, E.lv.dropIn);
+    const beat = E.bt.tempo || 0.5, quiet = (nk ?? LA.an.t) - LA.lastKickT > 3 && tp - LA.lastKickT > beat;
+    E.section = !f.aud ? "silence" : pnow - E.lastDrop < 4 ? "DROP" : (f.loudS - f.loudL < -4 || quiet) ? "breakdown" : "groove";
+  } else E.section = f.sec;
+  if (tp - LA.pruneT > 1) {                                   // keep ~10 s of history
+    LA.pruneT = tp; let n = 0; while (n < LA.pi && ev[n].t < tp - 10) n++;
+    if (n) { ev.splice(0, n); LA.pi -= n; }
+  }
+}
+// settings → the running loopback: switching lookahead or the hold on/off restarts it (the server reroutes the
+// sound); a new window length is passed to the running hold
+function laSync() {
+  const l = A.loop, act = laActive();
+  if (act !== LA.was) { LA.was = act; resetEngine(); }
+  if (!l || !l.started) return;
+  const want = S.laOn && S.laSpk ? +S.laWin : 0;
+  if ((want > 0) !== (l.asked > 0)) {
+    if (!l.restartAt) l.restartAt = performance.now() + 700;
+    else if (performance.now() > l.restartAt) { l.restartAt = 0; l.asked = want; startSystem(); }
+  } else {
+    l.restartAt = 0;
+    if (want > 0 && l.hold > 0 && want !== l.hold) {
+      l.hold = l.asked = want;
+      fetch("/audio/hold?d=" + want, { cache: "no-store" }).catch(() => {});
+      setStatus(l.base + laStatus(l));
+    }
+  }
+}
+function laStatus(l) {
+  if (!S.laOn) return "";
+  if (l.hold > 0) return ` ⏩ Lookahead ${l.hold} s: the sound is held back ${l.hold} s and the pictures follow it.`;
+  if (!S.laSpk) return ` ⏩ Lookahead ${S.laWin} s: pictures only (the sound isn't held back, so they run ${S.laWin} s late).`;
+  return ` ⚠ Lookahead unavailable: ${l.holdErr || "the server can't hold the sound back"}.`;
+}
+
 // live analysis at a fixed 100 Hz, independent of frame rate
 let lastTick = clock(), autoPulseAcc = 0, OFFLINE = false;
 let tlLast = clock();
 function tick() {
   if (OFFLINE) return;
   const now = clock(), dt = Math.min(0.1, Math.max(0.001, now - lastTick)); lastTick = now;
+  laSync();
   const feeder = isFeeder(), following = !feeder && performance.now() - RC.lastFeat < 1000;
   if (following) {
     // the source's numbers arrive ~50×/s (onFeat)
@@ -4656,7 +4912,7 @@ function tick() {
     E.live = true;
     E.sr = A.ctx.sampleRate; E.fft = A.analyser.fftSize;
     A.analyser.getFloatFrequencyData(A.fdata);
-    processSpectrum(A.fdata, now, dt);
+    if (laActive()) laStep(A.fdata, now, dt); else processSpectrum(A.fdata, now, dt);
   } else {
     E.live = false;
     decayEnvelopes(dt, now);
@@ -4829,11 +5085,12 @@ function drawMeter(now) {
   const W = meter.width, H = meter.height;
   mctx.clearRect(0, 0, W, H);
   const remoteSpec = !A.active && RC.tele && performance.now() - RC.teleAt < 2000 && RC.tele.spec.length ? RC.tele.spec : null;
-  if ((A.active && A.fdata) || remoteSpec) {
+  const fd = laSpec();
+  if ((A.active && fd) || remoteSpec) {
     const n = 72, bw = W / n;
     for (let i = 0; i < n; i++) {
       const idx = Math.max(1, binOf(30 * Math.pow(16000 / 30, i / n)));
-      const v = remoteSpec ? remoteSpec[i] / 100 : clamp01((A.fdata[idx] + 100) / 70);
+      const v = remoteSpec ? remoteSpec[i] / 100 : clamp01((fd[idx] + 100) / 70);
       mctx.fillStyle = `hsla(${200 + i*1.6},80%,${40 + v*25}%,0.45)`; mctx.fillRect(i * bw, H - v * H, bw - 1, v * H);
     }
   }
@@ -5388,6 +5645,8 @@ window.__offlineAnalyze = async function (arrayBuffer, overrides, sampleEvery, o
     const an = ctx.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0;
     const src = ctx.createBufferSource(); src.buffer = buf; src.connect(an); an.connect(ctx.destination);
     E = newEngine(); E.sr = buf.sampleRate; E.fft = 2048; E.live = true; V = newVisualState(); V.normAll = !!(opts && opts.allSources);
+    const la = opts && opts.lookahead;      // seconds: run the lookahead pipeline; rows and events are on the audio's time
+    laReset(); if (la) { LA.offline = true; LA.D = la; }
     const fd = new Float32Array(an.frequencyBinCount), events = [], rows = [];
     window.__onEvent = (name, t, s) => events.push([name, +t.toFixed(3), +s.toFixed(2)]);
     window.__tempoDbg = [];
@@ -5397,12 +5656,12 @@ window.__offlineAnalyze = async function (arrayBuffer, overrides, sampleEvery, o
       const tt = t;
       ctx.suspend(tt).then(() => {
         an.getFloatFrequencyData(fd);
-        processSpectrum(fd, tt, step);
+        if (la) laStep(fd, tt, step, tt - la); else processSpectrum(fd, tt, step);
         const vis = computeVisuals(step, n => n);
         if (opts && opts.allSources && (i % every) === 0) {
-          srcRows.push([+tt.toFixed(2)].concat(ALLSRC.map(k => +srcVal(k).toFixed(3)), ALLSRC.map(k => +(V.nt[k] ? V.nt[k].v : 0).toFixed(3))));
+          srcRows.push([+(la ? tt - la : tt).toFixed(2)].concat(ALLSRC.map(k => +srcVal(k).toFixed(3)), ALLSRC.map(k => +(V.nt[k] ? V.nt[k].v : 0).toFixed(3))));
         }
-        if ((i++ % every) === 0) rows.push([+tt.toFixed(2), +E.lv.bass.toFixed(3), +E.lv.mid.toFixed(3), +E.lv.treble.toFixed(3), +E.lv.loud.toFixed(3),
+        if ((i++ % every) === 0) rows.push([+(la ? tt - la : tt).toFixed(2), +E.lv.bass.toFixed(3), +E.lv.mid.toFixed(3), +E.lv.treble.toFixed(3), +E.lv.loud.toFixed(3),
           +E.env.beat.toFixed(3), +E.env.kick.toFixed(3), +E.env.snare.toFixed(3), +E.env.hat.toFixed(3), +E.env.bar.toFixed(3), +E.env.drop.toFixed(3),
           +vis.surge.toFixed(3), +vis.push.toFixed(3), +vis.pulse.toFixed(3), +vis.spinRate.toFixed(3), +vis.swirlRate.toFixed(3), vis.spawned,
           +vis.density.toFixed(3), +vis.brightMul.toFixed(3), +vis.twinkle.toFixed(3), +vis.hue.toFixed(3), +vis.windRate.toFixed(3), +vis.flash.toFixed(3),
@@ -5416,7 +5675,7 @@ window.__offlineAnalyze = async function (arrayBuffer, overrides, sampleEvery, o
     await ctx.startRendering();
     return { duration: buf.duration, events, rows, cands, srcRows, srcCols: ALLSRC, tempoDbg: window.__tempoDbg,
       cols: ["t","bass","mid","treble","loud","beat","kick","snare","hat","bar","drop","surge","push","pulse","spinRate","swirlRate","spawned","density","bright","twinkle","hue","windRate","flash","bpm","section","agcRef","rawAll","bandA","bandB","tone","change","noise","pitch","build","note","turbMul","glowMul","trails","gridFit"] };
-  } finally { window.__onEvent = null; window.__onCand = null; S = saved; E = savedE; V = savedV; OFFLINE = false; lastTick = clock(); }
+  } finally { window.__onEvent = null; window.__onCand = null; S = saved; E = savedE; V = savedV; OFFLINE = false; LA.offline = false; laReset(); lastTick = clock(); }
 };
 
 /* ============================================================

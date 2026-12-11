@@ -9,3 +9,4 @@ latency_log.jsonl
 backup/
 controller/build/
 controller/.pio/
+.lookahead_restore

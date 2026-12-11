@@ -21,7 +21,7 @@ It also runs the 📟 ESP32 controller simulator: the LED controller firmware's 
 here with g++ / clang++ on first start, fed by the source tab's audio (see controller/sim/ctlsim.py).
 """
 import http.server, socketserver, json, queue, threading, socket, sys, os, base64, hashlib, struct, secrets
-import shutil, subprocess
+import shutil, subprocess, time
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
@@ -56,12 +56,15 @@ def lan_ips():
 # Browsers can't capture system output on Linux (getDisplayMedia's systemAudio is Windows/ChromeOS
 # only), so the server records the default output's monitor and streams raw mono float32 PCM to
 # the source page at /audio/stream ("🔊 System audio"). Only one capture runs at a time.
-audio_proc = {"p": None}
+audio_proc = {"p": None, "hold": None}
 audio_lock = threading.Lock()
 
 
-def loopback_cmd(rate):
+def loopback_cmd(rate, device=None):
     rate = str(max(8000, min(192000, rate)))
+    if device:                         # lookahead: the hold-back sink's monitor (needs parec, see Hold)
+        return ["parec", "--device=" + device, "--format=float32le", "--channels=1",
+                "--rate=" + rate, "--latency-msec=10", "--raw"]
     if shutil.which("parec"):          # PulseAudio, and PipeWire via pipewire-pulse
         return ["parec", "--device=@DEFAULT_MONITOR@", "--format=float32le", "--channels=1",
                 "--rate=" + rate, "--latency-msec=10", "--raw"]
@@ -88,12 +91,153 @@ def loopback_info():
                 name = line[12:].strip(); break
     except Exception:
         pass
-    return {"loopback": True, "tool": cmd[0], "device": name}
+    return {"loopback": True, "tool": cmd[0], "device": name, "lookahead": lookahead_ok()}
+
+
+# ---------------------------------------------------------------- lookahead: hold this computer's sound back
+# With lookahead on, the source page analyses the music D seconds (2–10) before anyone hears it: everything that
+# plays on this computer goes to a silent "Snowfall lookahead" sink; its monitor is analysed at once (/audio/stream)
+# and copied to the real speakers D seconds later. The page delays its visuals by the same D, so sound and pictures
+# stay together while the analysis has seen D seconds of the future. Undone when the stream stops (or at the next
+# start, after a crash: see .lookahead_restore).
+LA_SINK = "snowfall_lookahead"
+LA_RESTORE = os.path.join(ROOT, ".lookahead_restore")
+LA_RATE, LA_CHUNK = 48000, 3840                          # s16 stereo: 3840 bytes = 20 ms
+LA_LOCK = threading.RLock()                              # route / capture set up and taken down one at a time
+LA_OUT_LAT = 0.06                                        # pacat's own buffer (--latency-msec=60): released that much early
+
+
+def lookahead_ok():
+    return all(shutil.which(t) for t in ("pactl", "parec", "pacat"))
+
+
+def pactl(*args):
+    try:
+        return subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=3).stdout.strip()
+    except Exception:
+        return ""
+
+
+def sink_inputs_on(sink_name):
+    idx = next((l.split()[0] for l in pactl("list", "short", "sinks").splitlines() if l.split()[1:2] == [sink_name]), None)
+    return [l.split()[0] for l in pactl("list", "short", "sink-inputs").splitlines() if idx and l.split()[1:2] == [idx]]
+
+
+def lookahead_cleanup():
+    """Undo a hold-back route left behind (server killed while it ran)."""
+    try:
+        with open(LA_RESTORE) as f:
+            orig = f.read().strip()
+    except FileNotFoundError:
+        orig = ""
+    mods = [l.split()[0] for l in pactl("list", "short", "modules").splitlines() if "sink_name=" + LA_SINK in l]
+    if orig and mods:
+        pactl("set-default-sink", orig)
+        for i in sink_inputs_on(LA_SINK):
+            pactl("move-sink-input", i, orig)
+    for m in mods:
+        pactl("unload-module", m)
+    if orig:
+        try:
+            os.remove(LA_RESTORE)
+        except OSError:
+            pass
+
+
+class Hold:
+    """Routes this computer's sound through a silent sink and plays it on the real speakers `delay` s later."""
+    def __init__(self, delay):
+        from collections import deque
+        self.delay, self.alive, self.q, self.cv = delay, True, deque(), threading.Condition()
+        self.cap = self.out = self.mod = None
+        with LA_LOCK:
+            self._setup(delay)
+
+    def _setup(self, delay):
+        lookahead_cleanup()
+        self.orig = pactl("get-default-sink")
+        if not self.orig or self.orig == LA_SINK:
+            raise RuntimeError("no default output to hold back")
+        self.mod = pactl("load-module", "module-null-sink", "sink_name=" + LA_SINK,
+                         "sink_properties=device.description=Snowfall-lookahead")
+        if not self.mod:
+            raise RuntimeError("couldn't create the lookahead sink")
+        with open(LA_RESTORE, "w") as f:
+            f.write(self.orig)
+        pactl("set-default-sink", LA_SINK)
+        for i in sink_inputs_on(self.orig):                 # what is already playing moves too
+            pactl("move-sink-input", i, LA_SINK)
+        fmt = ["--format=s16le", "--channels=2", f"--rate={LA_RATE}", "--raw"]
+        self.cap = subprocess.Popen(["parec", "--device=" + LA_SINK + ".monitor", "--latency-msec=10"] + fmt,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.out = subprocess.Popen(["pacat", "--playback", "--device=" + self.orig, "--latency-msec=60",
+                                     "--client-name=Snowfall", "--stream-name=lookahead (held-back sound)"] + fmt,
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0)
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._write, daemon=True).start()
+        print(f"  ⏩ lookahead: sound held back {delay:g} s ({self.orig} ← {LA_SINK})", flush=True)
+
+    def _read(self):
+        fd = self.cap.stdout.fileno()
+        while self.alive:
+            try:
+                b = os.read(fd, LA_CHUNK)
+            except OSError:
+                break
+            if not b:
+                break
+            with self.cv:
+                self.q.append((time.monotonic(), b)); self.cv.notify()
+
+    def _write(self):
+        w = self.out.stdin
+        while self.alive:
+            with self.cv:
+                while self.alive and not self.q:
+                    self.cv.wait(0.5)
+                if not self.alive:
+                    break
+                t, b = self.q[0]
+            due = t + self.delay - LA_OUT_LAT
+            now = time.monotonic()
+            if due > now:                                   # not yet: sleep (re-check: the delay can change)
+                time.sleep(min(0.02, due - now)); continue
+            with self.cv:
+                self.q.popleft()
+            if now - due > 0.12:                            # running late (output clock slower, delay shortened): skip
+                continue
+            try:
+                w.write(b)
+            except Exception:
+                break
+
+    def set_delay(self, d):
+        self.delay = d
+        print(f"  ⏩ lookahead: sound held back {d:g} s", flush=True)
+
+    def stop(self):
+        with LA_LOCK:
+            if self.alive:
+                self._stop()
+
+    def _stop(self):
+        self.alive = False
+        with self.cv:
+            self.cv.notify_all()
+        for p in (self.cap, self.out):
+            if p and p.poll() is None:
+                p.terminate()
+        lookahead_cleanup()                                 # default output and streams back, sink removed
+        print("  ⏩ lookahead: sound back to normal", flush=True)
 
 
 def stop_loopback():
-    with audio_lock:
-        p, audio_proc["p"] = audio_proc["p"], None
+    with LA_LOCK:
+        with audio_lock:
+            h, audio_proc["hold"] = audio_proc.get("hold"), None
+            p, audio_proc["p"] = audio_proc["p"], None
+        if h:
+            h.stop()
     if p and p.poll() is None:
         p.terminate()
         try:
@@ -394,6 +538,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                "lan": [f"http://{ip}:{PORT}/" for ip in lan_ips()], "local": f"http://localhost:{PORT}/"})
         if path == "/audio/info":
             return self._json(loopback_info())
+        if path == "/audio/hold":                         # lookahead window changed while running
+            try:
+                d = max(0.5, min(10.0, float(parse_qs(urlparse(self.path).query).get("d", ["0"])[0])))
+            except ValueError:
+                return self.send_error(400, "d expected")
+            h = audio_proc.get("hold")
+            if h:
+                h.set_delay(d)
+            return self._json({"hold": h.delay if h else 0})
         if path == "/audio/stream":
             return self._audio_stream()
         if path in ("/", ""):
@@ -408,16 +561,36 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             rate = int(q.get("rate", ["48000"])[0])
         except ValueError:
             rate = 48000
+        try:
+            hold = max(0.0, min(10.0, float(q.get("hold", ["0"])[0])))
+        except ValueError:
+            hold = 0.0
         cmd = loopback_cmd(rate)
         if not cmd:
             return self.send_error(501, "No parec / pw-record on this computer")
-        stop_loopback()                                   # a reload or second source takes over
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
-        with audio_lock:
-            audio_proc["p"] = p
+        h, herr = None, ""
+        with LA_LOCK:                                     # never while an earlier hold is still being undone
+            stop_loopback()                               # a reload or second source takes over
+            if hold > 0:                                  # lookahead: hold the speakers back, analyse the held sink
+                if not lookahead_ok():
+                    herr = "needs pactl, parec and pacat"
+                else:
+                    try:
+                        h = Hold(hold)
+                        cmd = loopback_cmd(rate, LA_SINK + ".monitor")
+                    except Exception as e:
+                        herr = str(e) or "couldn't hold the sound back"
+                        lookahead_cleanup()
+            p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+            with audio_lock:
+                audio_proc["p"], audio_proc["hold"] = p, h
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("X-Sample-Rate", str(rate))
+        self.send_header("X-Hold", f"{h.delay:g}" if h else "0")
+        if herr:
+            self.send_header("X-Hold-Error", herr)
+        self.send_header("Access-Control-Expose-Headers", "X-Hold, X-Hold-Error")
         self.end_headers()
         try:
             self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -433,11 +606,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             pass                                          # page closed / stopped the stream
         finally:
-            with audio_lock:
-                if audio_proc["p"] is p:
-                    audio_proc["p"] = None
-            if p.poll() is None:
-                p.terminate()
+            with LA_LOCK:
+                with audio_lock:
+                    if audio_proc["p"] is p:
+                        audio_proc["p"] = None
+                    if audio_proc.get("hold") is h:
+                        audio_proc["hold"] = None
+                if p.poll() is None:
+                    p.terminate()
+                if h:
+                    h.stop()
             print("  🔊 system audio loopback stopped", flush=True)
         self.close_connection = True
 
@@ -536,13 +714,18 @@ if __name__ == "__main__":
     for ip in lan_ips():
         print(f"  Display (other devices, same Wi-Fi):           http://{ip}:{PORT}/    e.g. …/#scene=leds&name=Porch")
         print(f"  Control (phone / tablet):                      http://{ip}:{PORT}/#remote")
+    lookahead_cleanup()                                   # a hold-back route left by a crash
     li = loopback_info()
     ctl_start()
     print(f"  📟 ESP32 controller simulator:                  " + ("its own C++ (controller/lib/SnowCore), " + CTL.msg if CTL and CTL.ok else "off — " + (CTL.msg if CTL else "see above")))
-    print(f"  System audio loopback:                         " + (f"yes, {li['device']} via {li['tool']}" if li["loopback"] else "not available (needs parec or pw-record)"))
+    print(f"  System audio loopback:                         " + (f"yes, {li['device']} via {li['tool']}" if li["loopback"] else "not available (needs parec or pw-record)")
+          + (" · lookahead: yes" if li.get("lookahead") else " · lookahead: no (needs pactl, parec, pacat)" if li["loopback"] else ""))
     if STATE["displays"]:
         print("\n  Known displays: " + ", ".join(f"{d.get('name')} ({d.get('scene')})" for d in STATE["displays"].values()))
     print("\n  If other devices can't connect, allow Python through the computer's firewall.  Ctrl+C to stop.\n")
+    import signal, atexit
+    atexit.register(stop_loopback)                        # never leave the sound held back
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
