@@ -24,6 +24,9 @@ THE NODE (several screens, one music source, a phone remote)
               "Sync trim" fine-tunes pictures against sound. While it runs, the computer's output is routed
               through a "Snowfall-lookahead" sink; stopping the audio (or the server) puts it back. Switching it
               on leaves the sound silent for one window while the hold fills; switching it off skips what was held.
+              One hold per computer: a second server (another port or folder) leaves a running one alone and
+              reports lookahead as unavailable. If the route is broken from outside (the sink removed, the
+              speakers unplugged), the hold stops at once rather than play the music twice, and the source says so.
   🖥 Display  http://<computer's IP>:8000/        any number of them, on any device on the same Wi-Fi.
               Each one renders one scene. Optional: …/#scene=leds&name=Porch starts it on a scene with a name.
   📱 Control  http://<computer's IP>:8000/#remote   phone / tablet (📱 Remote on a display shows a QR code).

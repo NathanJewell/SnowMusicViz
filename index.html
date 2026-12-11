@@ -4470,7 +4470,10 @@ function srcVal(src) {
 /* ============================================================
    AUDIO INPUT
    ============================================================ */
-const A = { ctx:null, analyser:null, fdata:null, src:null, stream:null, el:null, gen:null, loop:null, workletReady:false, active:false };
+const A = { ctx:null, analyser:null, fdata:null, src:null, stream:null, el:null, gen:null, loop:null, workletReady:false, active:false, seq:0 };
+// A.seq: bumped by every stopAudio. An input that starts asynchronously (mic, system audio) notes it first and gives up
+// when it has changed by the time its awaits return: someone started or stopped something meanwhile, and two inputs
+// must never feed the analyser (or two loopback streams the server) at once.
 function ensureCtx() {
   if (!A.ctx) {
     A.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
@@ -4481,6 +4484,7 @@ function ensureCtx() {
 }
 function resetEngine() { E = newEngine(); laReset(); if (A.ctx) { E.sr = A.ctx.sampleRate; E.fft = A.analyser.fftSize; } }
 function stopAudio() {
+  A.seq++;
   if (A.src) { try { A.src.disconnect(); } catch(e){} A.src = null; }
   if (A.stream) { A.stream.getTracks().forEach(t => t.stop()); A.stream = null; }
   if (A.el) { A.el.pause(); A.el.src = ""; A.el = null; }
@@ -4490,8 +4494,9 @@ function stopAudio() {
   ["btnMic","btnSys","btnTest"].forEach(id => $(id).classList.remove("on"));
 }
 async function startMic() {
+  let my = -1;
   try {
-    ensureCtx(); stopAudio();
+    ensureCtx(); stopAudio(); my = A.seq;
     const devId = $("devSel").value;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error(window.isSecureContext
       ? "this browser has no microphone API."
@@ -4499,6 +4504,7 @@ async function startMic() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       deviceId: devId ? { exact: devId } : undefined,
       echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
+    if (my !== A.seq) { stream.getTracks().forEach(t => t.stop()); return; }      // superseded while the browser asked
     A.stream = stream; A.src = A.ctx.createMediaStreamSource(stream); A.src.connect(A.analyser);
     A.active = true; $("btnMic").classList.add("on");
     const label = stream.getAudioTracks()[0]?.label || "microphone";
@@ -4508,7 +4514,7 @@ async function startMic() {
     else if (/Android|iPhone|iPad/.test(ua)) tip = " — phones turn media down while the mic is on; play the music from another device.";
     setStatus("Listening: " + label + tip);
     listDevices(stream.getAudioTracks()[0]?.getSettings().deviceId);
-  } catch (e) { setStatus(audioErr(e, "Microphone"), true); }
+  } catch (e) { if (my < 0 || my === A.seq) setStatus(audioErr(e, "Microphone"), true); }
 }
 // System audio. Served by snowfall_server.py: the server records the default output's monitor
 // (parec / pw-record) and streams mono float32 PCM, which an AudioWorklet feeds to the analyser.
@@ -4558,8 +4564,9 @@ async function loopbackInfo() {
   if (!/^https?:/.test(location.protocol)) return null;
   try { const r = await fetch("/audio/info", { cache: "no-store" }); return r.ok ? await r.json() : null; } catch (e) { return null; }
 }
-async function startLoopback(info) {
+async function startLoopback(info, my) {
   await ensureWorklet();
+  if (my !== A.seq) return;                       // superseded: never a second feed into the analyser
   const node = new AudioWorkletNode(A.ctx, "pcm-feed", { numberOfInputs: 0, outputChannelCount: [1] });
   const mute = A.ctx.createGain(); mute.gain.value = 0;
   node.connect(A.analyser); node.connect(mute).connect(A.ctx.destination);   // keep it pulled; never audible (no echo)
@@ -4586,26 +4593,29 @@ async function startLoopback(info) {
         if (whole < bytes.length) rest = bytes.slice(whole);
         if (whole) node.port.postMessage(new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + whole)));
       }
-      if (A.loop && A.loop.node === node) { stopAudio(); setStatus("System audio loopback ended (server stopped?).", true); }
+      if (A.loop && A.loop.node === node) { stopAudio(); setStatus("System audio loopback ended (server stopped" + (loop.hold > 0 ? ", or its lookahead route broke: see the server's window" : "") + ").", true); }
     } catch (e) { /* aborted by stopAudio */ }
   })();
 }
 async function startSystem() {
+  let my = -1;
   try {
-    ensureCtx(); stopAudio();
+    ensureCtx(); stopAudio(); my = A.seq;
     const info = await loopbackInfo();
-    if (info && info.loopback && A.ctx.audioWorklet) return await startLoopback(info);
+    if (my !== A.seq) return;
+    if (info && info.loopback && A.ctx.audioWorklet) return await startLoopback(info, my);
     if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("Screen/tab capture isn't supported in this browser. Run snowfall_server.py for system audio loopback.");
     const stream = await navigator.mediaDevices.getDisplayMedia({ video:true, audio:{ echoCancellation:false, noiseSuppression:false, autoGainControl:false }, systemAudio:"include" });
+    if (my !== A.seq) { stream.getTracks().forEach(t => t.stop()); return; }
     if (!stream.getAudioTracks().length) {
       stream.getTracks().forEach(t => t.stop());
       throw new Error("No audio was shared. Pick a tab and tick “Share tab audio”" + (/Windows|CrOS/.test(navigator.userAgent) ? " (or the screen with “Share system audio”)." : " — system audio isn't offered here; run snowfall_server.py for full system loopback."));
     }
     A.stream = stream; A.src = A.ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())); A.src.connect(A.analyser);
     A.active = true; $("btnSys").classList.add("on");
-    stream.getAudioTracks()[0].addEventListener("ended", () => { stopAudio(); setStatus("Audio share ended."); });
+    stream.getAudioTracks()[0].addEventListener("ended", () => { if (A.stream !== stream) return; stopAudio(); setStatus("Audio share ended."); });
     setStatus("Capturing shared audio (video is ignored).");
-  } catch (e) { if (e && e.name === "AbortError") return; stopAudio(); setStatus(audioErr(e, "System audio"), true); }
+  } catch (e) { if ((e && e.name === "AbortError") || (my >= 0 && my !== A.seq)) return; stopAudio(); setStatus(audioErr(e, "System audio"), true); }
 }
 function startFile(file) {
   try {
@@ -4613,7 +4623,7 @@ function startFile(file) {
     const el = new Audio(); el.src = URL.createObjectURL(file); el.loop = true; el.crossOrigin = "anonymous";
     A.el = el; A.src = A.ctx.createMediaElementSource(el);
     A.src.connect(A.analyser); A.src.connect(A.ctx.destination);
-    el.play().then(() => { A.active = true; setStatus("Playing: " + file.name); }).catch(e => setStatus(audioErr(e, "Playback"), true));
+    el.play().then(() => { if (A.el !== el) return; A.active = true; setStatus("Playing: " + file.name); }).catch(e => { if (A.el === el) setStatus(audioErr(e, "Playback"), true); });
   } catch (e) { setStatus(audioErr(e, "Audio file"), true); }
 }
 // built-in test track: 124 BPM — 4 bars kick + off-beat bass, 4 bars kick + rolling 16th-note bass

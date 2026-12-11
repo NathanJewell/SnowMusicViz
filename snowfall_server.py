@@ -21,7 +21,7 @@ It also runs the 📟 ESP32 controller simulator: the LED controller firmware's 
 here with g++ / clang++ on first start, fed by the source tab's audio (see controller/sim/ctlsim.py).
 """
 import http.server, socketserver, json, queue, threading, socket, sys, os, base64, hashlib, struct, secrets
-import shutil, subprocess, time
+import shutil, subprocess, time, re
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
@@ -64,7 +64,7 @@ def loopback_cmd(rate, device=None):
     rate = str(max(8000, min(192000, rate)))
     if device:                         # lookahead: the hold-back sink's monitor (needs parec, see Hold)
         return ["parec", "--device=" + device, "--format=float32le", "--channels=1",
-                "--rate=" + rate, "--latency-msec=10", "--raw"]
+                "--rate=" + rate, "--latency-msec=10", "--raw", NO_MOVE]     # ends with the sink, never follows
     if shutil.which("parec"):          # PulseAudio, and PipeWire via pipewire-pulse
         return ["parec", "--device=@DEFAULT_MONITOR@", "--format=float32le", "--channels=1",
                 "--rate=" + rate, "--latency-msec=10", "--raw"]
@@ -98,13 +98,17 @@ def loopback_info():
 # With lookahead on, the source page analyses the music D seconds (2–10) before anyone hears it: everything that
 # plays on this computer goes to a silent "Snowfall lookahead" sink; its monitor is analysed at once (/audio/stream)
 # and copied to the real speakers D seconds later. The page delays its visuals by the same D, so sound and pictures
-# stay together while the analysis has seen D seconds of the future. Undone when the stream stops (or at the next
-# start, after a crash: see .lookahead_restore).
+# stay together while the analysis has seen D seconds of the future. Undone when the stream stops.
+# The sink is one per computer, whichever server (port, folder) made it: it carries its owner's pid and the output
+# it replaced (snowfall.owner / snowfall.orig), so a server only ever undoes its own hold or one whose server is
+# gone (killed or crashed) — never one that another running server is still playing through.
 LA_SINK = "snowfall_lookahead"
-LA_RESTORE = os.path.join(ROOT, ".lookahead_restore")
+LA_RESTORE = os.path.join(ROOT, ".lookahead_restore")   # only read: where servers before snowfall.orig kept it
 LA_RATE, LA_CHUNK = 48000, 3840                          # s16 stereo: 3840 bytes = 20 ms
 LA_LOCK = threading.RLock()                              # route / capture set up and taken down one at a time
 LA_OUT_LAT = 0.06                                        # pacat's own buffer (--latency-msec=60): released that much early
+LA_MOD_RE = re.compile(r"\bsink_name=" + LA_SINK + r"(\s|$)")
+MY_PID = os.getpid()
 
 
 def lookahead_ok():
@@ -123,51 +127,110 @@ def sink_inputs_on(sink_name):
     return [l.split()[0] for l in pactl("list", "short", "sink-inputs").splitlines() if idx and l.split()[1:2] == [idx]]
 
 
-def lookahead_cleanup():
-    """Undo a hold-back route left behind (server killed while it ran)."""
+def la_modules():
+    """Every hold-back sink on this computer: (module id, owner pid or None, the output it replaced or "")."""
+    mods = []
+    for l in pactl("list", "short", "modules").splitlines():
+        if LA_MOD_RE.search(l):
+            o, g = re.search(r"snowfall\.owner=(\d+)", l), re.search(r'snowfall\.orig=([^\s"\']+)', l)
+            mods.append((l.split()[0], int(o.group(1)) if o else None, g.group(1) if g else ""))
+    return mods
+
+
+def server_alive(pid):
+    """Is `pid` a running snowfall_server (not a stranger that got a dead server's pid)?"""
     try:
-        with open(LA_RESTORE) as f:
-            orig = f.read().strip()
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"snowfall_server" in f.read()
     except FileNotFoundError:
-        orig = ""
-    mods = [l.split()[0] for l in pactl("list", "short", "modules").splitlines() if "sink_name=" + LA_SINK in l]
-    if orig and mods:
-        pactl("set-default-sink", orig)
-        for i in sink_inputs_on(LA_SINK):
-            pactl("move-sink-input", i, orig)
-    for m in mods:
-        pactl("unload-module", m)
-    if orig:
+        return False
+    except OSError:                                       # no /proc: a live pid will have to do
+        try:
+            os.kill(pid, 0)
+            return True
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
+
+def monitor_recorded():
+    """Does anyone record the hold-back sink's monitor (a hold made by a server from before snowfall.owner)?"""
+    src = next((l.split()[0] for l in pactl("list", "short", "sources").splitlines() if l.split()[1:2] == [LA_SINK + ".monitor"]), None)
+    return bool(src) and any(l.split()[1:2] == [src] for l in pactl("list", "short", "source-outputs").splitlines())
+
+
+def lookahead_cleanup(only_mine=False):
+    """Undo hold-back routes nobody plays through any more: this server's own, and (unless only_mine) those left by
+    a server that is gone. One that another running server owns is left alone: returns its pid ("?" if unknown)."""
+    busy = None
+    for mod, owner, orig in la_modules():
+        if owner != MY_PID:
+            if only_mine:
+                continue
+            if owner is not None and server_alive(owner):
+                busy = owner; continue
+            if owner is None and monitor_recorded():
+                busy = "?"; continue
+        if not orig and owner is None:
+            try:
+                with open(LA_RESTORE) as f:
+                    orig = f.read().strip()
+            except OSError:
+                pass
+        if orig and orig != LA_SINK:
+            if pactl("get-default-sink") == LA_SINK:     # unless someone has picked another output meanwhile
+                pactl("set-default-sink", orig)
+            for i in sink_inputs_on(LA_SINK):
+                pactl("move-sink-input", i, orig)
+        pactl("unload-module", mod)
+    if not busy:
         try:
             os.remove(LA_RESTORE)
         except OSError:
             pass
+    return busy
+
+
+# PipeWire: when the device a stream is on goes away, the stream ends ("Entity killed") instead of being moved to the
+# default device — otherwise, with the hold-back sink gone, the capture would follow the speakers' monitor and
+# replay what is already playing live D seconds later (heard twice, and over and over: it records its own copy)
+NO_MOVE = "--property=node.dont-reconnect=true"
 
 
 class Hold:
-    """Routes this computer's sound through a silent sink and plays it on the real speakers `delay` s later."""
+    """Routes this computer's sound through a silent sink and plays it on the real speakers `delay` s later.
+    If the route breaks (the sink removed, the speakers gone, a process dies), it stops and calls on_fail."""
     def __init__(self, delay):
         from collections import deque
         self.delay, self.alive, self.q, self.cv = delay, True, deque(), threading.Condition()
         self.cap = self.out = self.mod = None
+        self.on_fail = None
         with LA_LOCK:
-            self._setup(delay)
+            try:
+                self._setup(delay)
+            except Exception:
+                self._stop(quiet=True)
+                raise
 
     def _setup(self, delay):
-        lookahead_cleanup()
+        busy = lookahead_cleanup()
+        if busy:
+            raise RuntimeError("another Snowfall server" + (f" (pid {busy})" if busy != "?" else "")
+                               + " is already holding this computer's sound back")
         self.orig = pactl("get-default-sink")
         if not self.orig or self.orig == LA_SINK:
             raise RuntimeError("no default output to hold back")
-        self.mod = pactl("load-module", "module-null-sink", "sink_name=" + LA_SINK,
-                         "sink_properties=device.description=Snowfall-lookahead")
+        props = f"device.description=Snowfall-lookahead snowfall.owner={MY_PID}"
+        if re.fullmatch(r"[\w.:@+-]+", self.orig):
+            props += " snowfall.orig=" + self.orig
+        self.mod = pactl("load-module", "module-null-sink", "sink_name=" + LA_SINK, f'sink_properties="{props}"')
         if not self.mod:
             raise RuntimeError("couldn't create the lookahead sink")
-        with open(LA_RESTORE, "w") as f:
-            f.write(self.orig)
         pactl("set-default-sink", LA_SINK)
         for i in sink_inputs_on(self.orig):                 # what is already playing moves too
             pactl("move-sink-input", i, LA_SINK)
-        fmt = ["--format=s16le", "--channels=2", f"--rate={LA_RATE}", "--raw"]
+        fmt = ["--format=s16le", "--channels=2", f"--rate={LA_RATE}", "--raw", NO_MOVE]
         self.cap = subprocess.Popen(["parec", "--device=" + LA_SINK + ".monitor", "--latency-msec=10"] + fmt,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         self.out = subprocess.Popen(["pacat", "--playback", "--device=" + self.orig, "--latency-msec=60",
@@ -175,6 +238,7 @@ class Hold:
                                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0)
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._write, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
         print(f"  ⏩ lookahead: sound held back {delay:g} s ({self.orig} ← {LA_SINK})", flush=True)
 
     def _read(self):
@@ -183,8 +247,9 @@ class Hold:
             try:
                 b = os.read(fd, LA_CHUNK)
             except OSError:
-                break
+                b = b""
             if not b:
+                self._fail("the capture of the held-back sound ended")
                 break
             with self.cv:
                 self.q.append((time.monotonic(), b)); self.cv.notify()
@@ -209,7 +274,34 @@ class Hold:
             try:
                 w.write(b)
             except Exception:
+                self._fail("the speakers' stream ended")
                 break
+
+    def _watch(self):
+        # without PipeWire's dont-reconnect (plain PulseAudio moves the streams instead of ending them): look
+        misses = 0
+        while self.alive:
+            time.sleep(1)
+            out = pactl("list", "short", "modules")
+            if not out:                                     # pactl failed or timed out (a busy computer): no news
+                continue
+            misses = 0 if self.mod in (l.split()[0] for l in out.splitlines() if l) else misses + 1
+            if misses >= 2 and self.alive:
+                self._fail("the hold-back sink was removed from outside")
+
+    def _fail(self, why):
+        if not self.alive:
+            return
+        threading.Thread(target=self._fail_now, args=(why,), daemon=True).start()   # not on a thread _stop waits on
+
+    def _fail_now(self, why):
+        with LA_LOCK:
+            if not self.alive:
+                return
+            print(f"  ⚠ lookahead: {why} — stopping (so nothing is heard twice)", flush=True)
+            self._stop()
+        if self.on_fail:
+            self.on_fail()
 
     def set_delay(self, d):
         self.delay = d
@@ -220,15 +312,22 @@ class Hold:
             if self.alive:
                 self._stop()
 
-    def _stop(self):
+    def _stop(self, quiet=False):
         self.alive = False
         with self.cv:
-            self.cv.notify_all()
+            self.q.clear(); self.cv.notify_all()
         for p in (self.cap, self.out):
             if p and p.poll() is None:
                 p.terminate()
-        lookahead_cleanup()                                 # default output and streams back, sink removed
-        print("  ⏩ lookahead: sound back to normal", flush=True)
+        for p in (self.cap, self.out):                      # gone before the route changes: a stream still alive
+            if p:                                           # would be moved along with the others
+                try:
+                    p.wait(1)
+                except Exception:
+                    p.kill()
+        lookahead_cleanup(only_mine=True)                   # default output and streams back, sink removed
+        if not quiet:
+            print("  ⏩ lookahead: sound back to normal", flush=True)
 
 
 def stop_loopback():
@@ -580,8 +679,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         cmd = loopback_cmd(rate, LA_SINK + ".monitor")
                     except Exception as e:
                         herr = str(e) or "couldn't hold the sound back"
-                        lookahead_cleanup()
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+            if h:                                         # the hold broke: end this stream too (the page says so)
+                h.on_fail = lambda p=p: p.poll() is None and p.terminate()
             with audio_lock:
                 audio_proc["p"], audio_proc["hold"] = p, h
         self.send_response(200)
@@ -714,7 +814,10 @@ if __name__ == "__main__":
     for ip in lan_ips():
         print(f"  Display (other devices, same Wi-Fi):           http://{ip}:{PORT}/    e.g. …/#scene=leds&name=Porch")
         print(f"  Control (phone / tablet):                      http://{ip}:{PORT}/#remote")
-    lookahead_cleanup()                                   # a hold-back route left by a crash
+    busy = lookahead_cleanup()                            # a hold-back route left by a crash (never a live one)
+    if busy:
+        print(f"  ⚠ another Snowfall server{f' (pid {busy})' if busy != '?' else ''} is holding this computer's sound back"
+              " (lookahead) — left alone; lookahead here is unavailable until it stops", flush=True)
     li = loopback_info()
     ctl_start()
     print(f"  📟 ESP32 controller simulator:                  " + ("its own C++ (controller/lib/SnowCore), " + CTL.msg if CTL and CTL.ok else "off — " + (CTL.msg if CTL else "see above")))
@@ -726,6 +829,8 @@ if __name__ == "__main__":
     import signal, atexit
     atexit.register(stop_loopback)                        # never leave the sound held back
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *a: sys.exit(0))      # terminal closed
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
