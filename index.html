@@ -148,6 +148,10 @@
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line);
     padding:8px 14px; border-radius:20px; opacity:0; transition:opacity .4s; pointer-events:none; z-index:6; }
   #toast.show { opacity:1; }
+  #updBar { position:fixed; left:50%; top:12px; transform:translateX(-50%); display:none; align-items:center; gap:10px; z-index:7;
+    background:var(--panel); border:1px solid var(--accent); padding:7px 8px 7px 14px; border-radius:20px; max-width:92vw; font-size:12px; }
+  #updBar.show { display:flex; }
+  #updBar button { flex:none; }
   #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:30px; font-size:15px; }
 </style>
 </head>
@@ -155,6 +159,7 @@
 <canvas id="gl"></canvas>
 <div id="fps"></div>
 <div id="toast"></div>
+<div id="updBar"><span id="updMsg"></span><button id="updBtn"></button></div>
 <div id="err"></div>
 <div id="identify"></div>
 <div id="remoteModal"><div class="box">
@@ -170,7 +175,7 @@
   <div id="netLine" class="only-display"></div>
   <div class="rcbar only-remote">
     <div id="rcStatus">Connecting…</div>
-    <button data-act="tap" data-to="source">🥁 Tap beat</button><button data-act="panel" data-to="displays" title="Show/hide the panel on every display">Panels on/off</button><button data-act="full" data-to="displays">⛶ Fullscreen all</button><button id="btnLatency" title="Measure the delay between this remote and the displays">⏱ Test latency</button>
+    <button data-act="tap" data-to="source">🥁 Tap beat</button><button data-act="panel" data-to="displays" title="Show/hide the panel on every display">Panels on/off</button><button data-act="full" data-to="displays">⛶ Fullscreen all</button><button id="btnLatency" title="Measure the delay between this remote and the displays">⏱ Test latency</button><button id="btnReloadAll" title="Reload every other open page (displays, controls, source) so they pick up a new index.html. A page capturing audio asks first.">🔄 Reload pages</button>
   </div>
   <details open id="dispBox" class="only-remote">
     <summary>Displays</summary>
@@ -726,6 +731,8 @@ function applyState(m) {
   const first = !RC.gotState;
   if (m.partial && !first) { if (m.displays) for (const id in m.displays) applyDisp(id, m.displays[id], true); return; }
   RC.gotState = true;
+  if (m.build) onBuild(m.build);
+  if ("srvstale" in m) RC.srvStale = !!m.srvstale;
   if (m.cfg) SCENES.forEach(sc => { if (m.cfg[sc]) CFG.scenes[sc] = { ...sceneDefaults(), ...m.cfg[sc] }; });
   if (m.src) CFG.src = { ...pickKeys(DEFAULTS, "src"), ...m.src };
   if (m.displays) { if (!m.partial) DISPS = {}; for (const id in m.displays) DISPS[id] = { ...m.displays[id], disp: { ...(m.displays[id].disp || {}) } }; }
@@ -751,7 +758,8 @@ function applyState(m) {
    windows of the same browser talk over a BroadcastChannel instead (a display then answers for the state).
    Messages: hello/state · cfg (scene settings) · src (analysis settings) · disp (a display's scene, name and
    projector settings) · feat (live audio features, ~50/s) · tele (meters & stats, 10/s) · tl (season clock)
-   · act (button presses, sent to "source", "displays" or one display id) · hb (heartbeat) · latency pings.
+   · act (button presses, sent to "source", "displays" or one display id) · hb (heartbeat) · latency pings
+   · build (the node's page files changed: reload) · reload (pushed from a control) · srvstale (server code changed).
    ============================================================ */
 const RC = { id: Math.random().toString(36).slice(2), bc: null, ws: null, server: false, info: null, gotState: false,
   lastPeer: -1e9, lastFeat: -1e9, lastSrcFeat: -1e9, lastSrcHb: -1e9, teleAt: -1e9, tele: null, seq: 0, seen: new Map() };
@@ -804,6 +812,9 @@ function rcRecv(m) {
       break;
     case "lpong": if (m.to === RC.id) latPong(m); break;
     case "lresult": if (!REMOTE) toast("Remote latency: " + m.summary); break;
+    case "build": onBuild(m.build); break;
+    case "reload": updReload("Reload pushed from a control panel"); break;
+    case "srvstale": RC.srvStale = !!m.stale; break;
     case "ctlstat": CTL.stat = m; CTL.statAt = performance.now(); ctlInfo(); break;
   }
 }
@@ -843,6 +854,40 @@ function onAct(m) {
   if (mine) rcAction(m.a, m.v);
 }
 function sendAct(a, v, to) { rcSend({ t: "act", a, v, to: to || "source" }); }
+/* ---------- 🔄 live update: the node says when its page files changed (a "build" message, or a different build id
+   in "state" after a restart). Reload then, except on a page capturing audio (the source tab, a display using its
+   own mic): it shows a bar and reloads once the audio stops. A display that was fullscreen asks for a click. ---------- */
+const UPD = { build: null, wait: 0, going: false };
+function onBuild(b) {
+  if (UPD.build === null) { UPD.build = b; return; }
+  if (b !== UPD.build) { UPD.build = b; updReload("The interface was updated"); }
+}
+function updBar(msg, label, fn) {
+  $("updMsg").textContent = msg; $("updBtn").textContent = label; $("updBtn").onclick = fn;
+  $("updBar").classList.add("show");
+}
+function updReload(why) {
+  if (!A.active) return updGo(why);
+  updBar("🔄 " + why + " — this page is capturing audio, so it reloads when the audio stops.", "Reload now", () => updGo(why));
+  if (!UPD.wait) UPD.wait = setInterval(() => { if (!A.active) updGo(why); }, 1000);
+}
+function updGo(why) {
+  if (UPD.going) return;
+  UPD.going = true; clearInterval(UPD.wait);
+  toast("🔄 " + why + " — reloading…");
+  try { if (document.fullscreenElement) sessionStorage.setItem("ceilingSnow.refs", "1"); } catch (e) {}
+  setTimeout(() => location.reload(), 400 + Math.random() * 1200);     // spread out, and let pending edits go first
+}
+function updResumeFullscreen() {
+  try { if (!sessionStorage.getItem("ceilingSnow.refs")) return; sessionStorage.removeItem("ceilingSnow.refs"); } catch (e) { return; }
+  const go = () => {
+    removeEventListener("pointerdown", go, true); removeEventListener("keydown", go, true);
+    $("updBar").classList.remove("show");
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  };
+  updBar("Updated. Click or press a key to go back to fullscreen.", "⛶ Fullscreen", go);
+  addEventListener("pointerdown", go, true); addEventListener("keydown", go, true);
+}
 function heartbeat() {
   const fps = FPS.v ? Math.round(FPS.v) : 0;
   if (REMOTE) rcSend({ t: "hb", role: SOURCE ? "source" : "control" });
@@ -892,7 +937,8 @@ function netStatus() {
     el.classList.toggle("ok", ok);
     if (!ok) { el.textContent = RC.server ? "Reconnecting to the node…" : "Waiting for a display… (keep one open in this browser, or run snowfall_server.py)"; return; }
     el.textContent = `✓ ${RC.server ? "Connected to the node" : "Linked in this browser"} · ${nDisp} display${nDisp === 1 ? "" : "s"} online · audio: ` +
-      (SOURCE ? (A.active ? "this tab" : "not started — pick an input below") : src || "none (open #source on the host computer)");
+      (SOURCE ? (A.active ? "this tab" : "not started — pick an input below") : src || "none (open #source on the host computer)") +
+      (RC.srvStale ? " · ⚠ the node's code changed: restart snowfall_server.py to apply it" : "");
   } else {
     const el = $("netLine");
     el.classList.toggle("ok", !!RC.ws);
@@ -901,12 +947,14 @@ function netStatus() {
   }
 }
 function rcInit() {
+  updResumeFullscreen();
   if (/^https?:/.test(location.protocol)) wsConnect(); else bcInit();
   setInterval(heartbeat, 2000);
   setInterval(netStatus, 1000);
   if (REMOTE) {
     document.querySelectorAll(".rcbar [data-act]").forEach(b => b.onclick = () => sendAct(b.dataset.act, null, b.dataset.to));
     $("btnLatency").onclick = latencyTest;
+    $("btnReloadAll").onclick = () => { rcSend({ t: "reload" }); toast("🔄 Told every other page to reload"); };
   } else {
     const dn = $("dispName"); dn.value = DISP.name;
     dn.addEventListener("change", () => { DISP.name = dn.value.trim(); persistLocal(); rcSend({ t: "disp", id: DISP.id, set: { name: DISP.name || myRec().name } }); });

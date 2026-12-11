@@ -17,6 +17,9 @@ The server keeps one settings set per scene, the source's analysis settings and 
 (with their scene and projector settings) in snowfall_state.json, so everything survives a restart.
 Pages talk to it over a WebSocket on /ws. Only Python's standard library is used. Stop with Ctrl+C.
 
+When index.html (or another page file next to it) changes, every open page is told to reload itself: a page
+that is capturing audio asks first. After a restart, pages reload if the files changed while it was down.
+
 It also runs the 📟 ESP32 controller simulator: the LED controller firmware's own C++ (controller/), compiled
 here with g++ / clang++ on first start, fed by the source tab's audio (see controller/sim/ctlsim.py).
 """
@@ -369,6 +372,96 @@ def server_msg(obj):
     return json.dumps(obj)
 
 
+# ---------------------------------------------------------------- 🔄 live update
+# The pages are index.html plus the scripts and styles next to it. A watcher polls their size and mtime once a second;
+# when their content has changed and stayed put for a moment (editors write in steps), it tells every page to reload.
+# BUILD (sent in "state") also covers the server's own code as it was at start-up, so after a restart the pages
+# reload if anything changed while it was down. The server's own code isn't reloaded live: it prints a reminder.
+PAGE_EXT = (".html", ".js", ".css")
+SERVER_SRC = [os.path.abspath(__file__), os.path.join(ROOT, "controller", "sim"), os.path.join(ROOT, "controller", "lib")]
+
+
+def _page_files():
+    try:
+        return sorted(os.path.join(ROOT, f) for f in os.listdir(ROOT) if f.endswith(PAGE_EXT))
+    except OSError:
+        return []
+
+
+def _server_files():
+    out = []
+    for p in SERVER_SRC:
+        if os.path.isdir(p):
+            for d, _, fs in os.walk(p):
+                out += [os.path.join(d, f) for f in fs if f.endswith((".py", ".cpp", ".h", ".hpp", ".c"))]
+        elif os.path.exists(p):
+            out.append(p)
+    return sorted(out)
+
+
+def _stamp(files):
+    st = []
+    for f in files:
+        try:
+            s = os.stat(f)
+            st.append((f, s.st_size, s.st_mtime_ns))
+        except OSError:
+            pass
+    return tuple(st)
+
+
+def _digest(files):
+    h = hashlib.sha1()
+    for f in files:
+        try:
+            with open(f, "rb") as fh:
+                h.update(f.encode() + b"\0" + fh.read())
+        except OSError:
+            pass
+    return h.hexdigest()[:10]
+
+
+SERVER_DIGEST = _digest(_server_files())
+PAGE_DIGEST = _digest(_page_files())
+SRV_STALE = False                                        # the server's code on disk differs from what is running
+
+
+def build_id():
+    return PAGE_DIGEST + "-" + SERVER_DIGEST
+
+
+def watch_files():
+    global PAGE_DIGEST, SRV_STALE
+    page_st, srv_st = _stamp(_page_files()), _stamp(_server_files())
+    while True:
+        time.sleep(1.0)
+        st = _stamp(_page_files())
+        if st != page_st:
+            time.sleep(0.6)                              # let the editor finish writing
+            st2 = _stamp(_page_files())
+            if st2 != st:
+                continue                                 # still changing: look again next round
+            page_st = st2
+            d = _digest(_page_files())
+            if d != PAGE_DIGEST:                         # touched but identical (git checkout, save without edits): nothing
+                PAGE_DIGEST = d
+                with lock:
+                    n, msg = sum(1 for c in conns if c.role), server_msg({"t": "build", "build": build_id()})
+                print(f"  🔄 page files changed: reloading {n} open page{'s' if n != 1 else ''}", flush=True)
+                broadcast(msg)
+        st = _stamp(_server_files())
+        if st != srv_st:
+            srv_st = st
+            changed = _digest(_server_files()) != SERVER_DIGEST
+            if changed != SRV_STALE:
+                SRV_STALE = changed
+                if changed:
+                    print("  🔄 the server's own code changed: restart it to apply (open pages reload when it is back)", flush=True)
+                with lock:
+                    msg = server_msg({"t": "srvstale", "stale": changed})
+                broadcast(msg)
+
+
 # ---------------------------------------------------------------- 📟 ESP32 controller simulator
 # Runs the controller firmware's own C++ (controller/lib/SnowCore) here, fed by the source tab's audio, and streams
 # its LED frames to the displays showing the 📟 scene. See controller/sim/ctlsim.py.
@@ -486,7 +579,7 @@ def on_hello(conn, m):
         conn.name = rec["name"]
         save_state_soon()
     conn.send(server_msg({"t": "state", "cfg": STATE["cfg"], "src": STATE["src"], "displays": STATE["displays"],
-                          "tl": STATE["tl"], "you": you}))
+                          "tl": STATE["tl"], "you": you, "build": build_id(), "srvstale": SRV_STALE}))
     if you:
         broadcast(server_msg({"t": "disp", "id": you, "set": STATE["displays"][you], "full": True}), skip=conn)
     label = {"display": "🖥  display", "control": "📱 control", "source": "🎤 source"}[conn.role]
@@ -717,11 +810,13 @@ if __name__ == "__main__":
     lookahead_cleanup()                                   # a hold-back route left by a crash
     li = loopback_info()
     ctl_start()
+    threading.Thread(target=watch_files, daemon=True).start()
     print(f"  📟 ESP32 controller simulator:                  " + ("its own C++ (controller/lib/SnowCore), " + CTL.msg if CTL and CTL.ok else "off — " + (CTL.msg if CTL else "see above")))
     print(f"  System audio loopback:                         " + (f"yes, {li['device']} via {li['tool']}" if li["loopback"] else "not available (needs parec or pw-record)")
           + (" · lookahead: yes" if li.get("lookahead") else " · lookahead: no (needs pactl, parec, pacat)" if li["loopback"] else ""))
     if STATE["displays"]:
         print("\n  Known displays: " + ", ".join(f"{d.get('name')} ({d.get('scene')})" for d in STATE["displays"].values()))
+    print(f"  Live update:                                   open pages reload when index.html changes (build {build_id()})")
     print("\n  If other devices can't connect, allow Python through the computer's firewall.  Ctrl+C to stop.\n")
     import signal, atexit
     atexit.register(stop_loopback)                        # never leave the sound held back

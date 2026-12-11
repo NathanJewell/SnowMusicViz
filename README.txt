@@ -37,6 +37,12 @@ THE NODE (several screens, one music source, a phone remote)
       follows the edits live, while the other scenes keep running with theirs.
     • "Edits also go to": switch on other scenes and whatever you change on this tab is copied to them too.
     • Audio analysis / custom bands are shared settings used by the source.
+  Live update: when index.html (or a .js / .css next to it) changes, every open page reloads itself within
+  a couple of seconds, keeping its scene and name. A page that is capturing audio (the source tab, a display
+  using its own mic) shows a bar instead and reloads when the audio stops. A display that was fullscreen asks
+  for a click to go back. After a server restart, pages reload if anything changed while it was down. If
+  snowfall_server.py itself changes, the control panel says to restart it. "🔄 Reload pages" on the control
+  panel pushes a reload to every other page by hand.
   Everything (scene settings, analysis settings, the display list) is kept by the server in
   snowfall_state.json, so it survives restarts and is the same on every device.
   If other devices can't connect, allow Python through the computer's firewall.
