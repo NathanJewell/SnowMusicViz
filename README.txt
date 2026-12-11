@@ -15,6 +15,15 @@ THE NODE (several screens, one music source, a phone remote)
               🔊 System audio records whatever this computer is playing through the server (Linux: needs
               parec or pw-record; the server says at start-up whether it found one). Without the server it
               falls back to sharing a browser tab's audio.
+              ⏩ Lookahead (Audio analysis → "Lookahead", System audio only; needs pactl, parec and pacat): the
+              server holds this computer's sound back by the window (2–10 s) and the source analyses it right
+              away, so it knows what is coming. Every display (and the meters) shows the analysis with the same
+              delay, in step with the held-back sound. Options: beat grid fitted to the whole window (beats start
+              with the first drum hit and stop with the last), hit pulses that last until the next hit, drops and
+              breakdowns on cue, and two new effect sources: "Kick approaching" / "Drop approaching".
+              "Sync trim" fine-tunes pictures against sound. While it runs, the computer's output is routed
+              through a "Snowfall-lookahead" sink; stopping the audio (or the server) puts it back. Switching it
+              on leaves the sound silent for one window while the hold fills; switching it off skips what was held.
   🖥 Display  http://<computer's IP>:8000/        any number of them, on any device on the same Wi-Fi.
               Each one renders one scene. Optional: …/#scene=leds&name=Porch starts it on a scene with a name.
   📱 Control  http://<computer's IP>:8000/#remote   phone / tablet (📱 Remote on a display shows a QR code).

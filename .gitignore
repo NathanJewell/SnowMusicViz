@@ -7,3 +7,4 @@ snowfall_state.json.tmp
 latency_log.jsonl
 .claude/
 backup/
+.lookahead_restore
