@@ -52,6 +52,14 @@ Motion (side panel):
   the hits), level meter (a spectrum on a matrix), glow (a breathing colour wash).
   Choose "Own settings" under "Pairs with" to give the strip its own colours, motion and routing.
 
+📟 ESP32 controller scene:
+  The output of the LED controller firmware in controller/ (for the DOMRAEM ESP32 WLED controller with a mic).
+  It is the firmware's own C++: snowfall_server.py compiles it (needs g++ or clang++) and runs it on the source
+  tab's audio exactly as the device runs it on its microphone, so what this scene shows is what the strip will
+  show. The settings are the device's (LED count, layout, look, brightness, power budget, mic sensitivity), the
+  panel lists the matching serial commands, and it shows how long the device's code takes per frame.
+  Flashing and setting up the controller: controller/README.md.
+
 Looks (Presets → Looks):
   Every scene has its own looks; keys 1–9 pick them for the scene on show. A look sets the whole picture
   (the scene's controls, motion incl. gustiness and base drift, depth blur, line weight, colour) from a

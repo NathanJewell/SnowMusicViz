@@ -16,6 +16,9 @@ Put this file next to index.html. Then open:
 The server keeps one settings set per scene, the source's analysis settings and the list of displays
 (with their scene and projector settings) in snowfall_state.json, so everything survives a restart.
 Pages talk to it over a WebSocket on /ws. Only Python's standard library is used. Stop with Ctrl+C.
+
+It also runs the 📟 ESP32 controller simulator: the LED controller firmware's own C++ (controller/), compiled
+here with g++ / clang++ on first start, fed by the source tab's audio (see controller/sim/ctlsim.py).
 """
 import http.server, socketserver, json, queue, threading, socket, sys, os, base64, hashlib, struct, secrets
 import shutil, subprocess
@@ -25,7 +28,7 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(ROOT, "snowfall_state.json")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-DROPPABLE = {"feat", "tele", "hb", "tl", "lping", "lpong"}     # high-rate / transient: skipped for a slow client
+DROPPABLE = {"feat", "tele", "hb", "tl", "lping", "lpong", "ctlstat"}     # high-rate / transient: skipped for a slow client
 
 lock = threading.RLock()
 conns = set()
@@ -222,6 +225,39 @@ def server_msg(obj):
     return json.dumps(obj)
 
 
+# ---------------------------------------------------------------- 📟 ESP32 controller simulator
+# Runs the controller firmware's own C++ (controller/lib/SnowCore) here, fed by the source tab's audio, and streams
+# its LED frames to the displays showing the 📟 scene. See controller/sim/ctlsim.py.
+CTL = None
+
+
+def ctl_watchers():
+    with lock:
+        return [c for c in conns if c.role == "display" and c.alive and c.did
+                and (STATE["displays"].get(c.did) or {}).get("scene") == "ctrl"]
+
+
+def ctl_start():
+    global CTL
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "controller", "sim"))
+        import ctlsim
+    except Exception as e:
+        print(f"  ⚠ ESP32 controller simulator unavailable: {e}")
+        return
+    def send_frame(payload):
+        frame = ws_frame(payload, 0x2)
+        for c in ctl_watchers():
+            c.send(frame, droppable=True)
+    CTL = ctlsim.ControllerSim(send_frame, lambda text: broadcast(text, droppable=True),
+                               lambda: dict(STATE["cfg"].get("ctrl") or {}), lambda: bool(ctl_watchers()))
+
+
+def handle_binary(conn, data):
+    if CTL and data[:4] == b"PCM1" and conn.role in ("source", "display"):
+        CTL.pcm(data[4:], conn)
+
+
 def broadcast(text, skip=None, droppable=False):
     with lock:
         targets = [c for c in conns if c is not skip and c.role]
@@ -354,7 +390,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/ws":
             return self.websocket()
         if path == "/rc/info":
-            return self._json({"relay": True, "ws": True, "port": PORT,
+            return self._json({"relay": True, "ws": True, "port": PORT, "ctlsim": CTL.info() if CTL else {"ok": False, "msg": "not started"},
                                "lan": [f"http://{ip}:{PORT}/" for ip in lan_ips()], "local": f"http://localhost:{PORT}/"})
         if path == "/audio/info":
             return self._json(loopback_info())
@@ -422,7 +458,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with lock:
             conns.add(conn)
         threading.Thread(target=conn.writer, daemon=True).start()
-        rf, parts = self.rfile, []
+        rf, parts, mop = self.rfile, [], 1
         try:
             while conn.alive:
                 h = rf.read(2)
@@ -449,9 +485,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     continue
                 if op == 10:
                     continue
+                if op in (1, 2):                         # first fragment: text or binary
+                    mop = op
                 parts.append(data)
                 if fin:
-                    handle(conn, b"".join(parts).decode("utf-8", "replace"))
+                    if mop == 2:
+                        handle_binary(conn, b"".join(parts))
+                    else:
+                        handle(conn, b"".join(parts).decode("utf-8", "replace"))
                     parts = []
         except Exception:
             pass
@@ -496,6 +537,8 @@ if __name__ == "__main__":
         print(f"  Display (other devices, same Wi-Fi):           http://{ip}:{PORT}/    e.g. …/#scene=leds&name=Porch")
         print(f"  Control (phone / tablet):                      http://{ip}:{PORT}/#remote")
     li = loopback_info()
+    ctl_start()
+    print(f"  📟 ESP32 controller simulator:                  " + ("its own C++ (controller/lib/SnowCore), " + CTL.msg if CTL and CTL.ok else "off — " + (CTL.msg if CTL else "see above")))
     print(f"  System audio loopback:                         " + (f"yes, {li['device']} via {li['tool']}" if li["loopback"] else "not available (needs parec or pw-record)"))
     if STATE["displays"]:
         print("\n  Known displays: " + ", ".join(f"{d.get('name')} ({d.get('scene')})" for d in STATE["displays"].values()))

@@ -7,3 +7,5 @@ snowfall_state.json.tmp
 latency_log.jsonl
 .claude/
 backup/
+controller/build/
+controller/.pio/

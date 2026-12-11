@@ -1,0 +1,11 @@
+{
+  "name": "SnowCore",
+  "version": "1.0.0",
+  "description": "Music analysis and LED effects of the Snowfall ESP32 controller (no Arduino dependencies). sim/ctlsim.py compiles the simulator with these same flags.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "flags": ["-O2", "-Wall", "-Wextra", "-Wdouble-promotion"],
+    "unflags": ["-Os"]
+  }
+}

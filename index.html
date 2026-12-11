@@ -87,17 +87,19 @@
   .sceneBtns button.on[data-scene=thanks] { background:#4a2a10; border-color:#f0a050; }
   .sceneBtns button.on[data-scene=leds] { background:#123a3a; border-color:#5ff0d8; }
   .sceneBtns button.on[data-scene=ceiling] { background:#1e3a3e; border-color:#9fe6ff; }
+  .sceneBtns button.on[data-scene=ctrl] { background:#16303a; border-color:#7fd4ff; }
   .sceneBtns .cnt { display:inline-block; min-width:15px; margin-left:4px; padding:0 4px; border-radius:8px; background:#2f8f5a; color:#fff; font-size:10px; line-height:15px; }
   .sceneBtns .cnt:empty { display:none; }
   body:not([data-scene=snow]) .only-snow, body:not([data-scene=fire]) .only-fire, body:not([data-scene=leaves]) .only-leaves,
   body:not([data-scene=rain]) .only-rain, body:not([data-scene=tree]) .only-tree, body:not([data-scene=leds]) .only-leds,
   body:not([data-scene=ceiling]) .only-ceiling, body:not([data-scene=tree]):not([data-scene=ceiling]):not([data-scene=thanks]) .only-seasons,
-  body:not([data-scene=thanks]) .only-thanks, body[data-scene=thanks] .not-thanks,
+  body:not([data-scene=thanks]) .only-thanks, body[data-scene=thanks] .not-thanks, body:not([data-scene=ctrl]) .only-ctrl,
   body[data-scene=snow] [data-scenes]:not([data-scenes~=snow]), body[data-scene=fire] [data-scenes]:not([data-scenes~=fire]),
   body[data-scene=leaves] [data-scenes]:not([data-scenes~=leaves]), body[data-scene=rain] [data-scenes]:not([data-scenes~=rain]),
   body[data-scene=tree] [data-scenes]:not([data-scenes~=tree]), body[data-scene=leds] [data-scenes]:not([data-scenes~=leds]),
   body[data-scene=thanks] [data-scenes]:not([data-scenes~=thanks]),
   body[data-scene=ceiling] [data-scenes]:not([data-scenes~=ceiling]), body[data-scene=ceiling] .led-self,
+  body[data-scene=ctrl] [data-scenes]:not([data-scenes~=ctrl]), body[data-scene=ctrl] .led-self,
   body[data-scene=leds].led-paired .led-self, body:not(.led-paired) .only-paired, body:not([data-scene=leds]) .only-paired { display:none !important; }
   /* control panel: the displays on the network, and which scene configs an edit goes to */
   #dispList { display:flex; flex-direction:column; gap:6px; margin:4px 0 2px; }
@@ -177,7 +179,7 @@
   </details>
   <div class="sub only-remote" style="margin-top:6px">Scene settings — pick the scene to edit (green = displays showing it)</div>
   <div class="btns sceneBtns" id="sceneBtns">
-    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="thanks">🦃 Thanksgiving</button><button data-scene="ceiling">🌤 Seasons ceiling</button><button data-scene="leds">💡 LED strip</button>
+    <button data-scene="snow">❄ Snowfall</button><button data-scene="fire">🔥 Yule log</button><button data-scene="leaves">🍁 Fall leaves</button><button data-scene="rain">🌧 Rain</button><button data-scene="tree">🌳 Seasons tree</button><button data-scene="thanks">🦃 Thanksgiving</button><button data-scene="ceiling">🌤 Seasons ceiling</button><button data-scene="leds">💡 LED strip</button><button data-scene="ctrl">📟 ESP32 controller</button>
   </div>
   <div id="linkBar" class="only-remote" title="Changes you make on this tab are copied to the scenes switched on here"></div>
   <div id="treeTL" class="only-seasons">
@@ -231,6 +233,7 @@
     <div class="btns only-tree" id="treePresetBtns"></div>
     <div class="btns only-thanks" id="thanksPresetBtns"></div>
     <div class="btns only-leds" id="ledPresetBtns"></div>
+    <div class="btns only-ctrl" id="ctlPresetBtns"></div>
     <div class="btns only-ceiling" id="ceilPresetBtns"></div>
     <div class="btns">
       <button id="btnRandom">🎲 Randomize</button>
@@ -318,6 +321,9 @@ const TARGETS = [
    ============================================================ */
 const posToHz = p => 20 * Math.pow(800, p);              // slider 0..1 → 20 Hz..16 kHz (log)
 const hzLabel = f => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 0 : 1) + " kHz" : Math.round(f) + " Hz";
+// the looks built into the ESP32 controller firmware: LOOKS in controller/lib/SnowCore/src/effects.cpp
+// (controller/test/check_sync.py checks the two lists match)
+const CTL_LOOKS = ["Snowfall", "Snow drift", "Sparkle on hits", "Level meter", "Soft wash", "Rainbow chase", "Aurora", "Rave storm"];
 const SCHEMA = [
   { group:"Yule log", open:true, scene:"fire", items:[
     { k:"fireHeight",  label:"Flame height",   type:"range", min:0.2, max:2.5, step:0.01, def:1.0 },
@@ -383,6 +389,19 @@ const SCHEMA = [
     { k:"ledSpan",    label:"Length on screen", type:"range", min:0.2, max:1, step:0.01, def:0.9, fmt:v=>Math.round(v*100)+"%" },
     { k:"ledGlow",    label:"Diffusion / glow", type:"range", min:0, max:2,  step:0.01, def:0.8 },
     { k:"ledBody",    label:"Show unlit LEDs", type:"check", def:true },
+  ]},
+  { group:"ESP32 LED controller", open:true, scene:"ctrl", infoId:"ctlInfo", note:"The LED controller firmware in controller/ — its own C++, running in snowfall_server.py on the source tab's audio exactly as on the DOMRAEM ESP32 controller, so this is what the strip will show. These are the device's settings; on the device use the button, or the serial commands listed below.", items:[
+    { k:"ctlLook",   label:"Look",            type:"select", options:CTL_LOOKS.map((n, i) => [String(i), n]), def:"0" },
+    { k:"ctlBright", label:"Brightness",      type:"range", min:1, max:100, step:1, def:60, fmt:v=>v+"%" },
+    { k:"ctlCycle",  label:"Auto-cycle looks", type:"select", options:[["0","off"],["1","every minute"],["2","every 2 min"],["5","every 5 min"],["10","every 10 min"]], def:"0" },
+    { k:"ctlCount",  label:"LEDs",            type:"range", min:1, max:1024, step:1, def:60 },
+    { k:"ctlLayout", label:"Layout",          type:"select", options:[["strip","Strip — horizontal"],["column","Strip — vertical"],["ring","Ring"],["matrix","Matrix (serpentine wiring)"]], def:"strip" },
+    { k:"ctlCols",   label:"Matrix width",    type:"range", min:1, max:64, step:1, def:16, fmt:v=>v+" LEDs" },
+    { k:"ctlMaxMa",  label:"Power budget",    type:"range", min:200, max:15000, step:100, def:2000, fmt:v=>(v/1000).toFixed(1)+" A" },
+    { k:"ctlGain",   label:"Mic sensitivity", type:"range", min:-12, max:24, step:1, def:0, fmt:v=>(v>0?"+":"")+v+" dB" },
+    { k:"ctlGate",   label:"Silence below",   type:"range", min:-90, max:-40, step:1, def:-66, fmt:v=>v+" dBFS" },
+    { k:"ctlSize",   label:"LED size (on screen)", type:"range", min:0.3, max:3, step:0.05, def:1.0 },
+    { k:"ctlGlow",   label:"Diffusion / glow (on screen)", type:"range", min:0, max:2, step:0.01, def:0.8 },
   ]},
   { group:"Motion", open:true, ledSelf:true, items:[
     { k:"mode",      label:"Mode", scene:"snow leds", type:"select", options:[["ceiling","Ceiling — falling toward you"],["fall","Wall — classic falling"],["vortex","Vortex — spiral tunnel"]], def:"ceiling" },
@@ -566,7 +585,7 @@ const GENRES = {
    S is the working view the renderer and the panel read: defaults + source + the current scene + this display.
    ============================================================ */
 const STORE = "ceilingSnow.v4", STORE_V3 = "ceilingSnow.v3", STORE_DISP = "ceilingSnow.display", STORE_CTRL = "ceilingSnow.control";
-const SCENES = ["snow", "fire", "leaves", "rain", "tree", "thanks", "ceiling", "leds"];
+const SCENES = ["snow", "fire", "leaves", "rain", "tree", "thanks", "ceiling", "leds", "ctrl"];
 const SRC_KEYS = new Set(), DISP_KEYS = new Set(["edgeV"]);
 SCHEMA.forEach(g => (g.items || []).forEach(it => { if (g.bucket === "src") SRC_KEYS.add(it.k); else if (g.bucket === "disp") DISP_KEYS.add(it.k); }));
 const bucketOf = k => k === "scene" ? null : SRC_KEYS.has(k) ? "src" : DISP_KEYS.has(k) ? "disp" : "scene";
@@ -774,6 +793,7 @@ function rcRecv(m) {
       break;
     case "lpong": if (m.to === RC.id) latPong(m); break;
     case "lresult": if (!REMOTE) toast("Remote latency: " + m.summary); break;
+    case "ctlstat": CTL.stat = m; CTL.statAt = performance.now(); ctlInfo(); break;
   }
 }
 function onHb(m) {
@@ -841,7 +861,11 @@ function wsConnect() {
     hello();
     fetch("/rc/info").then(r => r.ok ? r.json() : null).then(info => { if (info) RC.info = info; }).catch(() => {});
   };
-  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } rcRecv(m); };
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = e => {
+    if (typeof e.data !== "string") return onCtlFrame(e.data);       // 📟 LED frames from the controller simulator
+    let m; try { m = JSON.parse(e.data); } catch (err) { return; } rcRecv(m);
+  };
   ws.onclose = () => {
     if (RC.ws === ws) RC.ws = null;
     if (opened || RC.server) setTimeout(wsConnect, 2000);    // node restarted: keep trying
@@ -1061,6 +1085,7 @@ function buildUI() {
     if (g.bucket) d.dataset.bucket = g.bucket;
     if (g.ledSelf) d.classList.add("led-self");
     if (g.note) { const n = document.createElement("div"); n.className = "hint " + (g.noteClass || ""); n.style.margin = "2px 0 6px"; n.textContent = g.note; d.appendChild(n); }
+    if (g.infoId) { const n = document.createElement("div"); n.className = "hint"; n.id = g.infoId; n.style.cssText = "margin:2px 0 8px;white-space:pre-line"; d.appendChild(n); }
     if (g.routes) {
       const opts = document.createElement("div"); opts.className = "routeopts";
       opts.innerHTML = `<button id="btnShuffle" title="Pseudo-random routing (key S)">🎲 Shuffle</button><button id="btnUnsolo">Clear solo</button>
@@ -1133,7 +1158,7 @@ function buildUI() {
   });
   if (REMOTE) buildLinkBar();
   // every scene's looks: keys 1–9 pick from the looks of the scene on show
-  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", thanks:"thanksPresetBtns", ceiling:"ceilPresetBtns", leds:"ledPresetBtns" };
+  const LOOK_BOX = { snow:"presetBtns", fire:"firePresetBtns", leaves:"leafPresetBtns", rain:"rainPresetBtns", tree:"treePresetBtns", thanks:"thanksPresetBtns", ceiling:"ceilPresetBtns", leds:"ledPresetBtns", ctrl:"ctlPresetBtns" };
   for (const sc in LOOK_BOX) Object.keys(SCENE_LOOKS[sc]).forEach((name, i) => {
     const b = document.createElement("button"); b.textContent = name; if (i < 9) b.title = "Key " + (i + 1);
     b.onclick = () => applyLook(name); $(LOOK_BOX[sc]).appendChild(b);
@@ -1255,9 +1280,12 @@ const CEIL_LOOKS = {
   "Sparse & dreamy":       { ceilSky:1.25, ceilTrees:0.35, ceilAmt:0.5, ceilSize:1.35, ceilDepth:0.85 },
   "Particles only":        { ceilSky:0,   ceilTrees:0,   ceilAmt:1.2, ceilSize:1.0, ceilDepth:0.4 },
 };
-const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, thanks: TREE_LOOKS, ceiling: CEIL_LOOKS, leds: LED_LOOKS };
+// the controller's looks are the firmware's own: a look only picks one (everything else is the device's setup)
+const CTL_LOOK_SET = Object.fromEntries(CTL_LOOKS.map((n, i) => [n, { ctlLook: String(i) }]));
+const SCENE_LOOKS = { snow: PRESETS, fire: FIRE_LOOKS, leaves: LEAF_LOOKS, rain: RAIN_LOOKS, tree: TREE_LOOKS, thanks: TREE_LOOKS, ceiling: CEIL_LOOKS, leds: LED_LOOKS, ctrl: CTL_LOOK_SET };
 const LOOK_GROUPS = ["Motion", "Look", "Color"];
-const LOOK_SKIP = new Set(["treePeriod", "treeLoop", "ledPair", "ledCount", "ledLayout", "ledCols", "ledSpan"]);
+const LOOK_SKIP = new Set(["treePeriod", "treeLoop", "ledPair", "ledCount", "ledLayout", "ledCols", "ledSpan",
+  "ctlBright", "ctlCycle", "ctlCount", "ctlLayout", "ctlCols", "ctlMaxMa", "ctlGain", "ctlGate", "ctlSize", "ctlGlow"]);
 function lookKeys(sc) {     // what a look owns in this scene: its own group + motion, look and colour
   const ks = [];
   SCHEMA.forEach(g => { if (g.items && (g.scene === sc || LOOK_GROUPS.includes(g.group))) g.items.forEach(it => { if (!LOOK_SKIP.has(it.k)) ks.push(it.k); }); });
@@ -1279,6 +1307,7 @@ const SCENE_INFO = {
   thanks: { title:"🦃 Thanksgiving",    doc:"Thanksgiving — the Seasons Tree in late autumn: leaves, rain, wet snow and thaw", toast:"🦃 Thanksgiving" },
   ceiling:{ title:"🌤 Seasons Ceiling", doc:"Seasons Ceiling — the Seasons Tree's weather, falling toward you", toast:"🌤 Seasons ceiling" },
   leds:   { title:"💡 LED Strip",       doc:"LED Strip — Audio-Reactive WS2812B Pixels",           toast:"💡 LED strip" },
+  ctrl:   { title:"📟 ESP32 Controller", doc:"ESP32 LED Controller — the firmware's own output",    toast:"📟 ESP32 controller" },
 };
 function tlFmt(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s2 = String(sec % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${s2}` : `${m}:${s2}`; }
 function tlUI(st) {
@@ -1423,6 +1452,9 @@ function randomize() {
     if (S.ledPair !== "self") { syncUI(); save(); toast("Randomized the LED pattern (colours & routing follow ❄ Snowfall)"); return; }
     Object.assign(S, { mode: pick(["ceiling", "fall", "vortex"]), speed: r(0.5, 1.8), wind: r(-0.6, 0.6), turb: r(0.2, 1.2), glow: r(0.5, 1.3), trails: r(0, 0.6), hueSpread: r(0, 0.5) });
     shuffleRoutes(false); resetHue(); syncUI(); save(); toast("Randomized"); return;
+  }
+  if (S.scene === "ctrl") {
+    S.ctlLook = String(Math.floor(Math.random() * CTL_LOOKS.length)); syncUI(); save(); toast(CTL_LOOKS[+S.ctlLook]); return;
   }
   if (S.scene === "ceiling") {
     Object.assign(S, { ceilSky: Math.random() < 0.15 ? 0 : r(0.7, 1.3), ceilTrees: Math.random() < 0.25 ? 0 : r(0.3, 1), ceilAmt: r(0.5, 1.8), ceilSize: r(0.7, 1.4), ceilDepth: r(0.2, 0.8) });
@@ -3612,14 +3644,18 @@ gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20,
 gl.bindVertexArray(null);
 
 // where each LED sits, in wiring order (pixel 0 is the first one on the data line)
+// the physical LEDs on show: the 💡 strip's, or (📟) the controller's, with its LED count from the frames it sends
+const ledGeom = () => S.scene === "ctrl"
+  ? { n: (performance.now() - CTL.at < 1000 && CTL.n) || S.ctlCount, lay: S.ctlLayout, cols: S.ctlCols, span: 0.9, size: S.ctlSize }
+  : { n: S.ledCount, lay: S.ledLayout, cols: S.ledCols, span: S.ledSpan, size: S.ledSize };
 function ledLayout() {
-  const n = Math.max(1, Math.min(LED_MAX, S.ledCount | 0)), lay = S.ledLayout, span = +S.ledSpan || 0.9, asp = fboW / fboH;
-  const sig = [n, lay, S.ledCols | 0, span, S.ledSize, asp.toFixed(4), fboH].join();
+  const G = ledGeom(), n = Math.max(1, Math.min(LED_MAX, G.n | 0)), lay = G.lay, span = +G.span || 0.9, asp = fboW / fboH;
+  const sig = [n, lay, G.cols | 0, span, G.size, asp.toFixed(4), fboH].join();
   if (sig === LED.sig) return;
   LED.sig = sig; LED.n = n; LED.ring = lay === "ring"; LED.matrix = lay === "matrix";
   let pitch;                       // distance between neighbouring LEDs, in units of half the screen height
   if (LED.matrix) {
-    const cols = LED.cols = Math.max(1, Math.min(n, S.ledCols | 0 || 16)), rows = LED.rows = Math.ceil(n / cols);
+    const cols = LED.cols = Math.max(1, Math.min(n, G.cols | 0 || 16)), rows = LED.rows = Math.ceil(n / cols);
     pitch = Math.min(2 * asp * span / cols, 2 * span / rows);
     LED.grid = new Int16Array(cols * rows).fill(-1);
     for (let i = 0; i < n; i++) {
@@ -3640,7 +3676,7 @@ function ledLayout() {
     }
   }
   // package ≈ 40 % of the pitch (a 60 LED/m strip has 5 mm LEDs every 16.7 mm); a lone LED is ~12 % of the screen height
-  LED.body = Math.max(2, Math.min(pitch * 0.42, 0.24) * (+S.ledSize || 1) * fboH / 2);
+  LED.body = Math.max(2, Math.min(pitch * 0.42, 0.24) * (+G.size || 1) * fboH / 2);
 }
 function hueRot(c, h, sat) {       // rotate a colour around the grey axis, then set its saturation
   const a = h * 6.2832, cs = Math.cos(a), k = 0.57735 * Math.sin(a), m = (c[0] + c[1] + c[2]) / 3 * (1 - cs);
@@ -3785,19 +3821,89 @@ function ledVisuals(dt, now) {
     return vis;
   } finally { S = L; }
 }
-function drawLeds() {
-  const n = LED.n, g = LED.gpu, cur = LED.cur, mb = +S.ledBright || 0.8;
+function drawLeds(o) {          // o: { mb, glow, body } for the 📟 scene (default: the 💡 strip's settings)
+  const n = LED.n, g = LED.gpu, cur = LED.cur, mb = o ? o.mb : +S.ledBright || 0.8;
   for (let i = 0; i < n; i++) {           // each channel saturates at full drive (255), like the real chip
     const o = i * 5, c = i * 3;
     g[o] = LED.pos[i * 2]; g[o + 1] = LED.pos[i * 2 + 1];
     g[o + 2] = Math.min(1, cur[c] * mb); g[o + 3] = Math.min(1, cur[c + 1] * mb); g[o + 4] = Math.min(1, cur[c + 2] * mb);
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, LED.buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, g, 0, n * 5);
-  const glow = +S.ledGlow || 0, halo = Math.max(1.05, Math.min(1.1 + 4 * glow, MAX_POINT / LED.body));
+  const glow = o ? o.glow : +S.ledGlow || 0, halo = Math.max(1.05, Math.min(1.1 + 4 * glow, MAX_POINT / LED.body));
   const u = progLed.u; gl.useProgram(progLed.p);
-  gl.uniform1f(u.uPx, LED.body); gl.uniform1f(u.uHalo, halo); gl.uniform1f(u.uGlow, 0.7 * glow * LED.glowK); gl.uniform1f(u.uBody, S.ledBody ? 1 : 0);
+  gl.uniform1f(u.uPx, LED.body); gl.uniform1f(u.uHalo, halo); gl.uniform1f(u.uGlow, 0.7 * glow * LED.glowK); gl.uniform1f(u.uBody, (o ? o.body : S.ledBody) ? 1 : 0);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
   gl.bindVertexArray(LED.vao); gl.drawArrays(gl.POINTS, 0, n);
+}
+
+/* ============================================================
+   📟 ESP32 CONTROLLER: the LED frames come from snowfall_server.py, which runs the controller firmware's own C++
+   (controller/lib/SnowCore) the way the device does. This page only draws them — and, when it is the page hearing
+   the music, uploads that audio (22.05 kHz mono, as the device's mic delivers it) while a display shows the scene.
+   ============================================================ */
+const CTL = { frame: null, n: 0, at: -1e9, stat: null, statAt: -1e9, tap: null, tapBusy: false, tapping: false, infoT: 0 };
+function onCtlFrame(buf) {
+  if (!(buf instanceof ArrayBuffer) || buf.byteLength < 6) return;
+  const d = new DataView(buf);
+  if (d.getUint32(0) !== 0x4C454431) return;                 // "LED1", count (u16 LE), then R G B per LED
+  const n = d.getUint16(4, true);
+  if (buf.byteLength < 6 + n * 3) return;
+  CTL.frame = new Uint8Array(buf, 6, n * 3); CTL.n = n; CTL.at = performance.now();
+}
+function drawCtl() {
+  ledLayout();
+  const fresh = performance.now() - CTL.at < 1000 && CTL.frame && CTL.n === LED.n;
+  for (let i = 0; i < LED.n * 3; i++) LED.cur[i] = fresh ? CTL.frame[i] / 255 : 0;   // the bytes the device sends, as drive levels
+  LED.glowK = 1;
+  drawLeds({ mb: 1, glow: +S.ctlGlow || 0, body: true });
+  if ((performance.now() - CTL.infoT) > 1000) ctlInfo();
+}
+function ctlInfo() {
+  const el = $("ctlInfo"); if (!el) return;
+  CTL.infoT = performance.now();
+  const v = REMOTE ? (CFG.scenes.ctrl ? { ...DEFAULTS, ...CFG.scenes.ctrl } : S) : S;
+  const lay = v.ctlLayout === "matrix" ? "matrix " + v.ctlCols : v.ctlLayout === "ring" ? "ring" : "strip";
+  const cmds = `On the device (serial, 115200): leds ${v.ctlCount} · layout ${lay} · look ${v.ctlLook} · bright ${v.ctlBright} · cycle ${v.ctlCycle} · gain ${v.ctlGain} · gate ${v.ctlGate} · power ${v.ctlMaxMa}`;
+  const sim = RC.info && RC.info.ctlsim;
+  let head;
+  if (!RC.server) head = "Needs snowfall_server.py: the controller's C++ runs there.";
+  else if (sim && !sim.ok) head = "The simulator is off: " + sim.msg;
+  else if (performance.now() - CTL.statAt > 2000) head = "Waiting for the controller simulator (it runs while a display shows this scene)…";
+  else {
+    const m = CTL.stat, f = x => x.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    head = `▶ ${CTL_LOOKS[m.look] || "look " + m.look} · ${m.bpm ? f(m.bpm) + " BPM" : "no tempo yet"} · ${m.live ? "hearing music" : "quiet"} (${f(m.db)} dBFS)`
+      + ` · audio: ${m.audio ? "from the source" : "none — it hears silence"}${m.pw < 1 ? " · power-limited ×" + m.pw : ""}\n`
+      + `⏱ The device's code, timed on this computer: analysis ${f(m.an[0])} µs avg / ${f(m.an[1])} max per frame (${m.an[2] * 2}/s; budget 11 610 µs)`
+      + ` · LED frame ${f(m.fx[0])} µs avg / ${f(m.fx[1])} max (${m.fx[2] * 2}/s). On the ESP32 the serial port prints the same figures.`;
+  }
+  el.textContent = head + "\n" + cmds;
+}
+// upload this page's audio to the simulator while it is the feeder and someone is watching the scene
+function ctlTapTick() {
+  const want = RC.server && isFeeder() && A.active && !!A.ctx && performance.now() - CTL.statAt < 2000 && !!(RC.info && RC.info.ctlsim && RC.info.ctlsim.ok);
+  CTL.tapping = want;
+  if (want && !CTL.tap && !CTL.tapBusy && A.ctx.audioWorklet) ctlTapStart();
+}
+async function ctlTapStart() {
+  CTL.tapBusy = true;
+  try {
+    await ensureWorklet();
+    const ctx = A.ctx, lp1 = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter();
+    lp1.type = lp2.type = "lowpass"; lp1.frequency.value = lp2.frequency.value = 9500;
+    lp1.Q.value = 0.541; lp2.Q.value = 1.307;                  // 4th-order Butterworth: nothing folds back at 22.05 kHz
+    const node = new AudioWorkletNode(ctx, "ctl-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { rate: 22050 } });
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    A.analyser.connect(lp1); lp1.connect(lp2).connect(node).connect(mute).connect(ctx.destination);   // pulled, never heard
+    node.port.onmessage = e => {
+      const ws = RC.ws;
+      if (!CTL.tapping || !ws || ws.readyState !== 1 || ws.bufferedAmount > 200000) return;
+      const f = e.data, out = new Uint8Array(4 + f.byteLength);
+      out.set([80, 67, 77, 49]); out.set(new Uint8Array(f.buffer, f.byteOffset, f.byteLength), 4);   // "PCM1" + float32 LE
+      try { ws.send(out); } catch (err) {}
+    };
+    CTL.tap = node;
+  } catch (e) { console.warn("controller audio tap:", e); }
+  CTL.tapBusy = false;
 }
 
 const hasFloat = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float");
@@ -4360,6 +4466,9 @@ async function startMic() {
   try {
     ensureCtx(); stopAudio();
     const devId = $("devSel").value;
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error(window.isSecureContext
+      ? "this browser has no microphone API."
+      : "the browser blocks the mic on " + location.host + " (not a secure address). Open http://localhost:" + (location.port || 80) + "/#source on the computer running the server.");
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       deviceId: devId ? { exact: devId } : undefined,
       echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
@@ -4394,16 +4503,35 @@ class PcmFeed extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("pcm-feed", PcmFeed);`;
+registerProcessor("pcm-feed", PcmFeed);
+// 📟 controller tap: what this page hears, resampled to the device's 22.05 kHz (after a 9.5 kHz low-pass in the graph)
+class CtlTap extends AudioWorkletProcessor {
+  constructor(o) { super(); this.step = sampleRate / o.processorOptions.rate; this.pos = 0; this.prev = 0; this.out = new Float32Array(512); this.n = 0; }
+  process(ins) {
+    const x = ins[0] && ins[0][0]; if (!x) return true;
+    let p = this.pos;
+    for (;;) {
+      const i = Math.floor(p); if (i + 1 >= x.length) break;
+      const a = i < 0 ? this.prev : x[i]; this.out[this.n++] = a + (x[i + 1] - a) * (p - i);
+      if (this.n === this.out.length) { this.port.postMessage(this.out, [this.out.buffer]); this.out = new Float32Array(512); this.n = 0; }
+      p += this.step;
+    }
+    this.pos = p - x.length; this.prev = x[x.length - 1];
+    return true;
+  }
+}
+registerProcessor("ctl-tap", CtlTap);`;
+async function ensureWorklet() {
+  if (A.workletReady) return;
+  const url = URL.createObjectURL(new Blob([LOOPBACK_WORKLET], { type: "application/javascript" }));
+  await A.ctx.audioWorklet.addModule(url); A.workletReady = true;
+}
 async function loopbackInfo() {
   if (!/^https?:/.test(location.protocol)) return null;
   try { const r = await fetch("/audio/info", { cache: "no-store" }); return r.ok ? await r.json() : null; } catch (e) { return null; }
 }
 async function startLoopback(info) {
-  if (!A.workletReady) {
-    const url = URL.createObjectURL(new Blob([LOOPBACK_WORKLET], { type: "application/javascript" }));
-    await A.ctx.audioWorklet.addModule(url); A.workletReady = true;
-  }
+  await ensureWorklet();
   const node = new AudioWorkletNode(A.ctx, "pcm-feed", { numberOfInputs: 0, outputChannelCount: [1] });
   const mute = A.ctx.createGain(); mute.gain.value = 0;
   node.connect(A.analyser); node.connect(mute).connect(A.ctx.destination);   // keep it pulled; never audible (no echo)
@@ -4545,6 +4673,7 @@ function tick() {
       if (now - (RC.teleT || 0) >= 0.1) { RC.teleT = now; updateStats(now); rcTelemetry(); }
     }
   }
+  ctlTapTick();
   const tdt = Math.min(5, Math.max(0, now - tlLast)); tlLast = now;      // the season clock isn't clamped like dt
   tlAdvance(tdt);
 }
@@ -5143,8 +5272,8 @@ function frameScene(nowMs) {
   if (OFFLINE) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.05, Math.max(0.0005, (nowMs - last) / 1000)); last = nowMs;
   const now = clock();
-  const leds = S.scene === "leds";
-  let vis = leds ? ledVisuals(dt, now) : computeVisuals(dt, spawnSurge);
+  const leds = S.scene === "leds", ctrl = S.scene === "ctrl";
+  let vis = leds ? ledVisuals(dt, now) : computeVisuals(dt, ctrl ? () => 0 : spawnSurge);
   // the seasons tree's trippy end smears everything with trails (without the usual exposure drop)
   if (SEASON_SCENES.includes(S.scene) && WZ.out && WZ.out.trails > vis.trails / 0.6) vis = { ...vis, trails: 0.6 * WZ.out.trails, expTrails: vis.trails };
   lastVis = vis;
@@ -5158,11 +5287,12 @@ function frameScene(nowMs) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.viewport(0, 0, fboW, fboH);
   gl.enable(gl.BLEND);
-  const fade = leds || vis.trails <= 0 ? 1 : 1 - Math.pow(vis.trails, dt * 60);      // LEDs do their own fading
+  const fade = leds || ctrl || vis.trails <= 0 ? 1 : 1 - Math.pow(vis.trails, dt * 60);      // LEDs do their own fading
   gl.useProgram(progF.p); gl.uniform1f(progF.u.uFade, fade);
   gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
   gl.bindVertexArray(quadVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
   if (leds) { drawLeds(); return finishFrame(now, dt, vis); }
+  if (ctrl) { drawCtl(); return finishFrame(now, dt, vis); }
 
   gl.blendFunc(gl.ONE, gl.ONE);
   const fire = S.scene === "fire";
@@ -5215,7 +5345,7 @@ function finishFrame(now, dt, vis) {
   gl.viewport(0, 0, canvas.width, canvas.height);
   const c = progC.u; gl.useProgram(progC.p);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fboTex); gl.uniform1i(c.uTex, 0);
-  const ledSc = S.scene === "leds";
+  const ledSc = S.scene === "leds" || S.scene === "ctrl";
   gl.uniform3fv(c.uBg, ledSc ? [0, 0, 0] : hex2rgb(S.bg));
   gl.uniform3fv(c.uFlashCol, SEASON_SCENES.includes(S.scene) && SEA.cur ? SEA.cur.light.map(v => v * 0.6) : hex2rgb(S.scene === "fire" ? S.fireMid : S.scene === "leaves" ? S.leafCol2 : S.scene === "rain" ? S.rainCol : S.colA));
   const treeSc = S.scene === "tree" || S.scene === "thanks", seasonSc = SEASON_SCENES.includes(S.scene);
@@ -5234,7 +5364,7 @@ function finishFrame(now, dt, vis) {
   if (!panel.classList.contains("hidden")) drawMeter(now);
   if ((TL.uiT = (TL.uiT || 0) + dt) > 0.25 && seasonSc) { TL.uiT = 0; tlUI({ t: TL.t, P: tlPeriod(), playing: TL.playing, temp: SEA.cur ? SEA.cur.temp : null }); }
   FPS.acc += dt; FPS.n++; if (FPS.acc > 1) { FPS.v = FPS.n / FPS.acc; FPS.acc = 0; FPS.n = 0; }
-  if (S.showFps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $("fps").textContent = Math.round(fpsN / fpsAcc) + " fps · " + (ledSc ? (S.ledCount | 0) + " LEDs" : (S.count|0) + " flakes"); fpsAcc = 0; fpsN = 0; } }
+  if (S.showFps) { fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { $("fps").textContent = Math.round(fpsN / fpsAcc) + " fps · " + (ledSc ? LED.n + " LEDs" : (S.count|0) + " flakes"); fpsAcc = 0; fpsN = 0; } }
   requestAnimationFrame(frame);
 }
 // Browsers pause requestAnimationFrame in hidden tabs (e.g. the source tab behind other windows). Tabs that
